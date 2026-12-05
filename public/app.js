@@ -667,11 +667,27 @@ function runControls() {
     waitingForRun || pendingAttempt || (running && !awaitingSpec()),
   );
   $("new-brief").disabled = Boolean(waitingForRun || pendingAttempt);
-  $("run-reason").textContent = launchError || failureReason();
+  $("run-reason").textContent = $("run-reason").title =
+    launchError || failureReason();
+}
+// One plain-language line under the project title.
+function runState() {
+  if (!state.run) return "";
+  if (state.failed) return "Stopped";
+  if (finished()) return "Finished";
+  if (source !== "live") return stageName() + " stage";
+  if (awaitingSpec()) return "Waiting for your spec review";
+  const busy = active().length;
+  return (
+    stageName() +
+    " stage" +
+    (busy ? " · " + busy + (busy === 1 ? " worker" : " workers") + " busy" : "")
+  );
 }
 function render() {
   $("idea").textContent =
     state.idea || (state.run ? "Factory run" : "Waiting for a run");
+  $("run-state").textContent = runState();
   $("run-id").textContent = state.run + (state.failed ? " · Run failed" : "");
   selectSpecReview(
     source === "live" && !finished() ? state.run : undefined,
@@ -759,7 +775,7 @@ async function connectLive(gen) {
       : "";
     stream = new EventSource("/events" + cursor);
     stream.onopen = () => {
-      if (gen === loadNumber) $("connection").textContent = "Live engine";
+      if (gen === loadNumber) $("connection").textContent = "Live";
     };
     stream.onmessage = ({ data, lastEventId }) => {
       if (gen !== loadNumber) return;
@@ -794,7 +810,7 @@ function scheduleRender() {
     });
 }
 function reconnect(gen) {
-  $("connection").textContent = "Reconnecting";
+  $("connection").textContent = "Reconnecting…";
   clearTimeout(reconnectTimer);
   reconnectTimer = setTimeout(() => connectLive(gen), 1200);
 }
@@ -815,14 +831,14 @@ async function setSource(next) {
   progress();
   render();
   if (source === "live") {
-    $("connection").textContent = "Connecting";
+    $("connection").textContent = "Connecting…";
     await connectLive(gen);
     return;
   }
   try {
     if (next === "demo") tape = demoEvents;
     else {
-      $("connection").textContent = "Loading replay";
+      $("connection").textContent = "Loading last run…";
       const res = await fetch("/replay");
       if (!res.ok) throw Error();
       const events = await res.json();
@@ -832,9 +848,9 @@ async function setSource(next) {
     }
     $("connection").textContent =
       next === "demo"
-        ? "Demo fixture"
+        ? "Demo"
         : tape.length
-          ? "Saved replay"
+          ? "Last run"
           : "No saved run";
     seek(next === "demo" ? demoStart : 0);
   } catch {
@@ -875,17 +891,36 @@ $("ask-open").onclick = () => {
   openDialog("ask-dialog", $("ask-open"));
   $("ask-input").focus();
 };
-$("ask-form").onsubmit = (e) => {
+// Questions go to Codex with this run's full record; the quick local answer
+// covers the case where Codex is unavailable.
+const askTurns = [];
+$("ask-form").onsubmit = async (e) => {
   e.preventDefault();
   const question = $("ask-input").value.trim();
   if (!question) return;
   const history = $("ask-history");
-  history.append(
-    entry({ ts: Date.now() }, "You", question),
-    entry({ ts: Date.now() }, "Scramble", answer(question)),
-  );
+  const reply = entry({ ts: Date.now() }, "Scramble", "Thinking…");
+  reply.classList.add("pending");
+  history.append(entry({ ts: Date.now() }, "You", question), reply);
   history.scrollTop = history.scrollHeight;
   $("ask-input").value = "";
+  let text;
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, run: state.run, history: askTurns }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.answer) throw Error(body.error || "Ask failed");
+    text = body.answer;
+  } catch {
+    text = answer(question);
+  }
+  askTurns.push({ role: "user", text: question }, { role: "assistant", text });
+  reply.classList.remove("pending");
+  reply.querySelector("p").textContent = text;
+  history.scrollTop = history.scrollHeight;
 };
 document
   .querySelectorAll("dialog .close")

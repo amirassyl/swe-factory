@@ -21,7 +21,7 @@
             width="640"
             height="336"
             role="img"
-            aria-label="Seven workers in the Scramble office. Read their current tasks in Run details and their updates in Activity feed."
+            aria-label="Seven workers in the Scramble office. Read their current tasks in Tasks, workers and release, and their updates in Activity feed."
           ></canvas>
         </div>
         <div class="hud">
@@ -47,6 +47,23 @@
         </div>
       </section>
       <div class="workbench">
+        <header class="project">
+          <div>
+            <h2 id="idea">Waiting for a run</h2>
+            <p class="run-line">
+              <span id="connection" role="status">Connecting</span
+              ><span id="run-state"></span>
+            </p>
+          </div>
+          <label class="viewing"
+            ><span class="visually-hidden">Viewing</span
+            ><select id="source">
+              <option value="live">Live</option>
+              <option value="replay">Last run</option>
+              <option value="demo">Demo</option>
+            </select></label
+          >
+        </header>
         <section
           id="spec-review"
           class="spec-review"
@@ -54,8 +71,19 @@
           hidden
         >
           <div class="section-heading">
-            <h2 id="spec-title">Review spec</h2>
-            <span class="mono" id="spec-version"></span>
+            <h3 id="spec-title"><span class="step" aria-hidden="true">1</span>Review the spec</h3>
+            <span class="spec-meta"
+              ><span id="spec-version"></span
+              ><button
+                type="button"
+                id="spec-toggle"
+                aria-controls="spec-draft"
+                aria-expanded="false"
+                hidden
+              >
+                View spec
+              </button></span
+            >
           </div>
           <p id="spec-status" role="status"></p>
           <div id="spec-draft">
@@ -102,20 +130,6 @@
           <p id="spec-error" role="alert"></p>
         </section>
 
-        <div class="run-strip">
-          <div>
-            <span id="connection" role="status">Connecting</span
-            ><strong id="idea">Waiting for a run</strong>
-          </div>
-          <label
-            ><span class="visually-hidden">Event source</span
-            ><select id="source">
-              <option value="live">Live engine</option>
-              <option value="replay">Saved replay</option>
-              <option value="demo">Demo</option>
-            </select></label
-          >
-        </div>
         <div class="playback" id="playback" hidden>
           <button id="play">Play</button
           ><label for="seek">Replay position</label>
@@ -125,7 +139,9 @@
           <button id="speed" aria-label="Playback speed">1×</button>
         </div>
         <details class="details">
-          <summary>Run details</summary>
+          <summary>
+            <span class="step" aria-hidden="true">2</span>Tasks, workers and release
+          </summary>
           <div class="section-heading">
             <p id="run-id"></p>
             <button id="new-brief" aria-haspopup="dialog">
@@ -176,13 +192,13 @@
       </div>
       <div id="ask-history" role="log" aria-label="Conversation"></div>
       <form id="ask-form" novalidate>
-        <label for="ask-input">Ask about this run</label>
+        <label for="ask-input">Ask anything about Scramble or this build</label>
         <div class="composer">
           <input
             id="ask-input"
             required
             maxlength="1000"
-            placeholder="Who’s working right now?"
+            placeholder="Why did QA fail? What does AC-2 check?"
             autocomplete="off"
           /><button class="primary">Ask</button>
         </div>

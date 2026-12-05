@@ -16,16 +16,39 @@ function showList(id, items) {
   }));
 }
 
+// Pending: the full draft with Approve / Revise. Afterwards the section folds
+// to a one-line status; "View spec" reopens the draft read-only.
+const copy = {
+  pending: ["Review the spec", "Check what will be built, then approve it or ask for changes. Work pauses until you decide."],
+  revise: ["Changes requested", "The Manager is updating the spec. You'll review the next draft here."],
+  approve: ["Spec approved", "The team is building from this spec."],
+};
+function showSpec(open) {
+  byId("spec-draft").hidden = !open;
+  byId("spec-toggle").setAttribute("aria-expanded", String(open));
+  byId("spec-toggle").textContent = open ? "Hide spec" : "View spec";
+}
 function showStatus(review, status) {
   review.status = status;
-  byId("spec-draft").hidden = status !== "pending";
-  const messages = {
-    pending: "Architecture is waiting for your approval.",
-    revise: "Revision requested. The PM is updating the spec.",
-    approve: "Spec approved. Architecture can start.",
-  };
-  byId("spec-status").textContent = messages[status];
+  const pending = status === "pending";
+  const [title, message] = copy[status];
+  const step = document.createElement("span");
+  step.className = "step" + (status === "approve" ? " done" : "");
+  step.setAttribute("aria-hidden", "true");
+  step.textContent = status === "approve" ? "✓" : "1";
+  byId("spec-title").replaceChildren(step, title);
+  byId("spec-review").dataset.status = status;
+  byId("spec-status").textContent = message;
+  byId("spec-toggle").hidden = pending;
+  if (pending) setEditing(false);
+  else {
+    byId("spec-actions").hidden = true;
+    byId("spec-changes").hidden = true;
+  }
+  showSpec(pending);
 }
+byId("spec-toggle").onclick = () =>
+  showSpec(byId("spec-draft").hidden);
 
 async function refresh(review) {
   clearTimeout(refreshTimer);

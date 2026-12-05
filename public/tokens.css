@@ -1,9 +1,14 @@
 /*
   Scramble design system
   ----------------------
-  Type: teamLab's system. One system stack, Helvetica with Hiragino Kaku
-  Gothic for Japanese, no webfonts. Small sizes on generous 1.6 leading;
-  headings and labels go bold rather than big.
+  Type: teamLab's system (measured from teamlab.art/w/). One system stack,
+  Helvetica with Hiragino Kaku Gothic for Japanese, no webfonts. Every
+  style sits on 1.6 leading and uses only 400 or 700:
+    20/700  page and dialog titles
+    13/400  everything you read; 13/700 for emphasis and section titles
+    12/400  +0.02em  labels, nav and controls (caps for labels)
+    10/400  fine print
+  Nothing in between: no 14–17px sizes, no 500/600 weights.
 
   Color: teamLab. Near-black ink chrome; all type is white, or black on
   light fills. No neon: the only colour is the muted worker set below and
@@ -46,13 +51,14 @@
 
   /* Type scale: weight size / line-height. */
   --brand: 700 20px / 1 var(--font-sans);
-  --h2: 700 20px / 1.5 var(--font-sans);
+  --h2: 700 20px / 1.6 var(--font-sans);
   --h2-track: 0;
-  --h3: 600 14px / 1.6 var(--font-sans);
-  --body: 400 16px / 1.6 var(--font-sans);
+  --h3: 700 13px / 1.6 var(--font-sans);
+  --body: 400 13px / 1.6 var(--font-sans);
   --small: 400 12px / 1.6 var(--font-sans);
-  --label: 700 10px / 1.6 var(--font-sans); /* uppercase, +0.08em */
-  --label-track: 0.08em;
+  --label: 400 12px / 1.6 var(--font-sans); /* uppercase */
+  --label-track: 0.02em;
+  --fine: 400 10px / 1.6 var(--font-sans);
 
   /* Space (4px base) */
   --s-1: 4px;

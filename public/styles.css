@@ -109,7 +109,6 @@ body {
     #fff 0 var(--fill, 35%),
     var(--line-strong) var(--fill, 35%)
   );
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.45);
 }
 
 /* Name tags over each desk, set like the chrome labels. */
@@ -140,7 +139,8 @@ body {
   position: fixed;
   inset: 24px var(--gutter) 24px auto;
   width: min(420px, calc(100% - 24px));
-  max-height: none;
+  max-height: calc(100svh - 48px);
+  overflow-y: auto;
 }
 .eyebrow {
   font: var(--label);
@@ -249,7 +249,7 @@ select {
 button:hover:enabled,
 select:hover {
   border-color: rgba(255, 255, 255, 0.32);
-  background: var(--ink-3);
+  background-color: var(--ink-3);
 }
 .side:hover:enabled {
   background: rgba(31, 32, 39, 0.85);
@@ -312,7 +312,7 @@ button:disabled {
 #new-run {
   min-width: 0;
   min-height: 0;
-  font-size: 15px;
+  font-size: 13px;
 }
 #run-reason:not(:empty),
 #run-error:not(:empty),
@@ -325,6 +325,9 @@ button:disabled {
 #run-reason:not(:empty) {
   color: #fff;
   font-size: 13px;
+  width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 /* Workbench */
@@ -333,7 +336,7 @@ button:disabled {
   max-width: 1660px;
   margin: auto;
 }
-.run-strip,
+.project,
 .section-heading,
 .playback,
 .composer {
@@ -341,16 +344,99 @@ button:disabled {
   align-items: center;
   gap: var(--s-3);
 }
-.run-strip,
+.project,
 .section-heading {
   justify-content: space-between;
 }
-.run-strip > div {
+
+/* Project header: what is being built, and where it stands.
+   Tokens only: H2 title, label-style status line, standard select. */
+.project {
+  align-items: flex-start;
+  padding-bottom: var(--s-5);
+}
+.project > div {
   display: grid;
   gap: var(--s-1);
   min-width: 0;
 }
-#connection,
+.project #idea {
+  font: var(--h2);
+  letter-spacing: var(--h2-track);
+}
+.run-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  color: #fff;
+  font: var(--label);
+  letter-spacing: var(--label-track);
+  text-transform: uppercase;
+}
+.run-line #connection {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font: inherit;
+  letter-spacing: inherit;
+}
+.run-line #connection::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+}
+.run-line #run-state:not(:empty)::before {
+  content: "·";
+  margin-right: var(--s-1);
+}
+.viewing {
+  flex: none;
+}
+
+/* Numbered steps: the spec, then the run's working details. */
+.step {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: var(--s-3);
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  font: var(--label);
+  line-height: 1;
+  color: #fff;
+}
+.step.done {
+  background: var(--paper);
+  border-color: var(--paper);
+  color: #000;
+}
+#spec-title,
+summary {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font: var(--h3);
+}
+.spec-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+#spec-status,
+#spec-draft {
+  margin-left: 32px;
+}
+#spec-status {
+  margin-top: var(--s-1);
+  margin-bottom: 0;
+  font: var(--small);
+}
 time,
 dt,
 #run-id,
@@ -379,8 +465,23 @@ select {
 summary {
   cursor: pointer;
   padding: var(--s-4) 0;
-  font: var(--h3);
-  letter-spacing: var(--h2-track);
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+details[open] > summary::after {
+  transform: rotate(-135deg);
 }
 .metrics,
 .board {
@@ -438,13 +539,16 @@ label {
   padding: 5px;
 }
 dialog {
-  background: var(--surface);
   color: #fff;
   padding: var(--s-5);
   width: min(440px, calc(100% - 24px));
   max-height: 82svh;
   border-radius: var(--r-2);
-  border: 1px solid var(--line-strong);
+  /* Frosted glass, matching the HUD buttons over the office. */
+  background: rgba(20, 21, 26, 0.62);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(244, 241, 234, 0.07);
   box-shadow: var(--shadow);
   overscroll-behavior: contain;
 }
@@ -527,6 +631,12 @@ textarea {
 #ask-history:not(:empty) {
   margin-bottom: var(--s-4);
 }
+#ask-history p {
+  white-space: pre-line;
+}
+#ask-history .pending p {
+  color: rgba(255, 255, 255, 0.55);
+}
 .entry,
 #ask-history > * {
   padding: 10px 0;
@@ -540,24 +650,36 @@ textarea {
 }
 .entry strong,
 #ask-history strong {
-  font-weight: 500;
+  font-weight: 700;
   color: #fff;
 }
 .empty {
   color: #fff;
   padding: var(--s-4) 0;
 }
+/* No box: a document-style section under a thin rule. */
 .spec-review {
-  border-left: 2px solid rgba(255, 255, 255, 0.6);
+  padding: var(--s-4) 0 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
   margin-bottom: var(--s-5);
   overflow-wrap: anywhere;
 }
-.spec-review h3 {
-  font: 500 15px/1.4 var(--font-sans);
-  margin: var(--s-3) 0 var(--s-1);
+#spec-draft h3 {
+  font: var(--label);
+  letter-spacing: var(--label-track);
+  text-transform: uppercase;
+  margin: var(--s-4) 0 var(--s-2);
 }
 .spec-review ul {
   margin-top: 0;
+  padding-left: var(--s-4);
+  font: var(--small);
+}
+#spec-no-assumptions {
+  font: var(--small);
 }
 #spec-changes {
   margin-top: var(--s-3);
@@ -637,8 +759,7 @@ dialog .section-heading {
   margin-bottom: 20px;
 }
 dialog h2 {
-  font: 600 17px/1.3 var(--font-sans);
-  letter-spacing: -0.005em;
+  font: var(--h2);
 }
 dialog .close {
   width: 28px;
@@ -649,17 +770,23 @@ dialog .close {
   border-color: transparent;
   background: transparent;
 }
-dialog .close:hover {
-  background: var(--ink-3);
-  border-color: var(--line-strong);
+.close:hover:enabled,
+dialog .close:hover:enabled,
+.close:active,
+dialog .close:active,
+.close:focus-visible,
+dialog .close:focus-visible {
+  outline: none;
+  background-color: var(--ink-3);
+  border-color: transparent;
 }
 dialog label {
-  font: 400 13px/1.4 var(--font-sans);
+  font: var(--body);
   margin-bottom: var(--s-2);
 }
 dialog textarea,
 dialog .composer input {
-  font: 400 14px/1.5 var(--font-sans);
+  font: var(--body);
   padding: 10px 12px;
 }
 dialog textarea {
@@ -685,6 +812,8 @@ dialog .close {
   padding: 0;
   font-size: 0;
   color: transparent;
+  border-color: transparent;
+  transition: background-color 0.15s;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M1 1l8 8M9 1l-8 8' stroke='%23fff' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: center;
@@ -693,13 +822,13 @@ dialog .close {
 
 /* Same rhythm for every pop-up: Ask, Activity feed, worker panel, spec review. */
 dialog .empty {
-  font: 400 13px/1.5 var(--font-sans);
+  font: var(--body);
   padding: 0;
   color: rgba(255, 255, 255, 0.6);
 }
 dialog .entry,
 dialog #ask-history > * {
-  font: 400 13px/1.5 var(--font-sans);
+  font: var(--body);
   padding: var(--s-3) 0;
 }
 dialog .composer {
@@ -709,7 +838,7 @@ dialog .composer {
 }
 dialog .composer input {
   padding: 7px 12px;
-  font: 400 13px/1.4 var(--font-sans);
+  font: var(--body);
 }
 dialog .composer .primary {
   padding: 0 14px;
@@ -730,19 +859,19 @@ dialog .composer .primary {
   margin-top: 0;
 }
 .now strong {
-  font: 500 14px/1.4 var(--font-sans);
+  font: var(--h3);
 }
 .now span,
 .task-list li {
-  font: 400 13px/1.5 var(--font-sans);
+  font: var(--body);
 }
 .spec-review textarea {
-  font: 400 14px/1.5 var(--font-sans);
+  font: var(--body);
   padding: 10px 12px;
 }
 .spec-review label {
   display: block;
-  font: 400 13px/1.4 var(--font-sans);
+  font: var(--body);
   margin-top: var(--s-4);
 }
 .spec-review .primary {
@@ -756,11 +885,11 @@ dialog .composer .primary {
   justify-content: space-between;
   align-items: baseline;
   margin-bottom: var(--s-2);
-  font: 400 12px/1.4 var(--font-sans);
+  font: var(--small);
   color: #fff;
 }
 .progress-head span:first-child {
-  font-weight: 600;
+  font-weight: 700;
 }
 #progress-count {
   color: rgba(255, 255, 255, 0.7);
@@ -810,10 +939,10 @@ dialog .composer .primary {
 }
 .progress-head span {
   white-space: nowrap;
-  font: 400 12px/16px var(--font-sans);
+  font: var(--small);
 }
 .progress-head span:first-child {
-  font-weight: 600;
+  font-weight: 700;
 }
 .progress ol {
   flex: 1;
@@ -971,7 +1100,7 @@ dialog .composer .primary {
 .dock .px-btn {
   min-height: 40px;
   padding: 0 20px;
-  font: 500 14px/1 var(--font-sans);
+  font: 400 13px/1 var(--font-sans);
   letter-spacing: -0.01em;
   --r: 10px;
 }
@@ -1013,7 +1142,7 @@ dialog .composer .primary {
 #new-run.px-btn {
   min-height: 40px;
   padding: 0 22px;
-  font: 500 14px/1 var(--font-sans);
+  font: 400 13px/1 var(--font-sans);
   letter-spacing: -0.01em;
 }
 @media (max-width: 650px) {
@@ -1059,4 +1188,48 @@ select:hover {
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 10px 6px;
+}
+
+/* Quiet controls, teamLab-style: text only, no box. The underline appears on
+   hover; keyboard focus keeps the standard outline. */
+#source,
+#spec-toggle,
+#spec-revise,
+#spec-cancel {
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  font: var(--small);
+  letter-spacing: var(--label-track);
+  color: #fff;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.15s;
+}
+#source {
+  field-sizing: content;
+  padding-right: 16px;
+  background-position: right 0 center;
+}
+#source:hover,
+#spec-toggle:hover:enabled,
+#spec-revise:hover:enabled,
+#spec-cancel:hover:enabled {
+  background-color: transparent;
+  border-color: transparent;
+  text-decoration-color: currentColor;
+}
+#spec-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+#spec-actions[hidden] {
+  display: none;
+}
+#spec-cancel {
+  margin-left: var(--s-4);
 }

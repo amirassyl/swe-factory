@@ -61,10 +61,10 @@ test("a user can revise a live spec, refresh, and approve its replacement", { ti
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.getByText("A note can be saved without a title.")).toBeVisible();
   await expect(page.getByText("None flagged.")).toBeVisible();
-  await page.getByLabel("Event source").selectOption("replay");
+  await page.getByLabel("Viewing").selectOption("replay");
   await expect(page.getByRole("button", { name: "Approve spec" })).toBeHidden();
-  await page.getByLabel("Event source").selectOption("live");
+  await page.getByLabel("Viewing").selectOption("live");
   await page.getByRole("button", { name: "Approve spec" }).click();
   assert.deepEqual(await second, { revision: 2, action: "approve" });
-  await expect(page.getByText("Spec approved. Architecture can start.")).toBeVisible();
+  await expect(page.getByText("The team is building from this spec.")).toBeVisible();
 });

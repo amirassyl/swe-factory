@@ -27,10 +27,19 @@ test(
       );
     }
     const started: string[] = [];
-    const server = createDashboard(root, async ({ idea, run }) => {
-      started.push(idea);
-      append(run, "factory", "msg", { idea, text: idea });
-    }).listen(0, "127.0.0.1");
+    // Codex is unavailable here, so Ask falls back to its quick local answers.
+    const server = createDashboard(
+      root,
+      async ({ idea, run }) => {
+        started.push(idea);
+        append(run, "factory", "msg", { idea, text: idea });
+      },
+      undefined,
+      undefined,
+      async () => {
+        throw Error("Codex unavailable in tests");
+      },
+    ).listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     t.after(() => {
       server.closeAllConnections();
@@ -70,7 +79,7 @@ test(
     await page.goto("http://127.0.0.1:" + address.port, {
       waitUntil: "domcontentloaded",
     });
-    await expect(page.locator("#connection")).toHaveText("Live engine");
+    await expect(page.locator("#connection")).toHaveText("Live");
     assert.deepEqual(await deliveries(), []);
     await page.locator("#channel-open").click();
     await expect(page.locator("#messages")).toContainText(
@@ -119,7 +128,7 @@ test(
     );
     assert.equal((await deliveries()).length, 1);
     server.closeAllConnections();
-    await expect(page.locator("#connection")).toHaveText("Reconnecting");
+    await expect(page.locator("#connection")).toHaveText("Reconnecting…");
     append(run, "qa", "handoff", {
       ...transfer,
       eventId: "first/3",
