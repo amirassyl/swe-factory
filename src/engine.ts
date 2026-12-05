@@ -159,7 +159,10 @@ export async function runFactory(
       tests: report(actor, "tests", unit),
       holdout: report(actor, "holdout", holdout),
     };
-    const failed = [...unit, ...holdout].filter((r) => !r.passed);
+    const failed = [
+      ...unit.filter((r) => !r.passed).map((r) => ({ ...r, suite: "feature" as const })),
+      ...holdout.filter((r) => !r.passed).map((r) => ({ ...r, suite: "holdout" as const })),
+    ];
     if (!failed.length) return { holdout, gateResults };
     const diagnosis = board.create({
       id: "triage-" + (board.tasks.size + 1),

@@ -154,3 +154,19 @@ test("an empty-state assertion cannot pass on a missing entry page", async (t) =
   assert.equal(result.passed, false);
   assert.match(result.detail ?? "", /HTTP 404/);
 });
+
+test("a failed count preserves its step, selector and observed mismatch", async (t) => {
+  const app = await mkdtemp(path.join(os.tmpdir(), "factory-diagnosis-"));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  await mkdir(path.join(app, "public"));
+  await writeFile(path.join(app, "public/index.html"), "<button>Add</button>");
+  const action = { action: "count" as const, selector: "button", value: 2 };
+  const [result] = await checkApp(app, [{
+    criterion: "AC-1", title: "Count controls",
+    steps: [{ action: "visible", selector: "body" }, action],
+  }], AbortSignal.timeout(20000));
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.failedStep, { number: 2, action });
+  assert.match(result.detail ?? "", /Expected[^\n]*2/);
+  assert.match(result.detail ?? "", /Received[^\n]*1/);
+});

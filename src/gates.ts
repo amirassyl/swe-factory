@@ -55,6 +55,7 @@ export type Finding = {
   title: string;
   passed: boolean;
   detail?: string;
+  failedStep?: { number: number; action: Scenario["steps"][number] };
 };
 const outcomes = z
   .array(z.string().trim().min(1))
@@ -174,10 +175,12 @@ export async function checkApp(
     for (const test of tests) {
       signal.throwIfAborted();
       let session: Awaited<ReturnType<typeof openAppPage>> | undefined;
+      let failedStep: Finding["failedStep"];
       try {
         session = await openAppPage(browser, app);
         const { page } = session;
-        for (const s of test.steps) {
+        for (const [index, s] of test.steps.entries()) {
+          failedStep = { number: index + 1, action: s };
           if (s.action === "reload") {
             await page.reload({ waitUntil: "domcontentloaded" });
             continue;
@@ -215,6 +218,7 @@ export async function checkApp(
           if (s.action === "count")
             await expect(locator).toHaveCount(s.value, { timeout: 3000 });
         }
+        failedStep = undefined;
         if (screenshot)
           await page.screenshot({ path: screenshot, timeout: 5000 });
         results.push({ id: test.criterion, title: test.title, passed: true });
@@ -224,7 +228,8 @@ export async function checkApp(
           id: test.criterion,
           title: test.title,
           passed: false,
-          detail: String(error).split("\n")[0].slice(0, 200),
+          detail: String(error).slice(0, 4000),
+          failedStep,
         });
       } finally {
         await session?.close();

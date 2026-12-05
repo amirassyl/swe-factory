@@ -35,7 +35,7 @@ export type Assignment = {
   dir: string;
   idea: string;
   gateResults?: Record<"tests" | "holdout", { passed: number; total: number }>;
-  diagnosis?: { gate: string; failures: Finding[] };
+  diagnosis?: { gate: string; failures: Array<Finding & { suite: "feature" | "holdout" }> };
   specRevision?: {
     previousSpec: string;
     behaviors: string[];
