@@ -84,8 +84,30 @@ export async function openAppPage(
         },
       });
     });
+    const networkAttempts: string[] = [];
+    // CSP can reject a request before Chromium emits a network event.
+    await context.exposeBinding("__factoryBlockedRequest", (_source, url: string) => {
+      networkAttempts.push("CSP blocked " + url);
+    });
+    await context.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        if (/^(https?|wss?):/.test(event.blockedURI))
+          (window as any).__factoryBlockedRequest(event.blockedURI);
+      });
+    });
     const page = await context.newPage();
     const protocol = await context.newCDPSession(page);
+    // Ignore the navigation used by the harness to deliver the entry document.
+    let awaitingEntry = true;
+    protocol.on("Network.requestWillBeSent", ({ type, request }) => {
+      if (awaitingEntry && type === "Document") {
+        awaitingEntry = false;
+        return;
+      }
+      if (/^https?:/.test(request.url)) networkAttempts.push(request.method + " " + request.url);
+    });
+    protocol.on("Network.webSocketCreated", ({ url }) => networkAttempts.push("WebSocket " + url));
+    await protocol.send("Network.enable");
     let documents = 0;
     protocol.on("Page.frameNavigated", ({ frame }) => {
       if (!frame.parentId) documents++;
@@ -97,7 +119,7 @@ export async function openAppPage(
     });
     if (!response?.ok())
       throw Error("App entry failed to load: " + (response ? "HTTP " + response.status() : "no response"));
-    return { page, close, documentCount: () => documents };
+    return { page, close, networkAttempts, documentCount: () => documents };
   } catch (error) {
     await close();
     throw error;

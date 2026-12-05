@@ -26,3 +26,17 @@ test("sameDocument distinguishes an in-page update from a same-URL reload", asyn
   assert.equal(broken.failedStep?.action.action, "sameDocument");
   assert.match(broken.detail ?? "", /Received.*2/);
 });
+
+test("noNetwork records startup and click requests, including blocked fetches", async () => {
+  const steps = [{ action: "click", selector: "button" }, { action: "noNetwork" }];
+  const good = await runFixture("<button>Add</button>", steps);
+  assert.equal(good.passed, true, good.detail);
+  for (const html of [
+    '<button>Add</button><script>fetch("/startup")</script>',
+    '<button onclick="fetch(\'https://blocked.invalid/on-click\').catch(() => {})">Add</button>',
+  ]) {
+    const broken = await runFixture(html, steps);
+    assert.equal(broken.failedStep?.action.action, "noNetwork", html + JSON.stringify(broken));
+    assert.match(broken.detail ?? "", /startup|blocked\.invalid/);
+  }
+});

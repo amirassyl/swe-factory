@@ -24,6 +24,7 @@ const stepSchema = z.discriminatedUnion("action", [
     selector: z.string(),
     key: z.string(),
   }),
+  z.object({ action: z.literal("noNetwork") }),
   z.object({ action: z.literal("sameDocument") }),
   z.object({ action: z.literal("reload") }),
   z.object({ action: z.literal("visible"), selector: z.string() }),
@@ -39,7 +40,7 @@ const stepSchema = z.discriminatedUnion("action", [
   }),
 ]);
 function isAssertion(step: z.infer<typeof stepSchema>) {
-  return ["text", "visible", "count", "unit", "sameDocument"].includes(step.action);
+  return ["text", "visible", "count", "unit", "sameDocument", "noNetwork"].includes(step.action);
 }
 export const scenario = z
   .object({
@@ -199,6 +200,12 @@ export async function checkApp(
               },
             );
             expect(result).toEqual(s.expected);
+            continue;
+          }
+          if (s.action === "noNetwork") {
+            // Let the browser deliver CSP violation and protocol events for the last action.
+            await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+            expect(session.networkAttempts, "network attempts since startup").toEqual([]);
             continue;
           }
           if (s.action === "sameDocument") {
