@@ -964,3 +964,99 @@ dialog .composer .primary {
 .px-btn {
   transition: none;
 }
+
+/* Dock pin buttons, matched to mogura's: 14px/500 type, 40px tall, the label
+   lifts with the slats (JS drives --lift and --rise-px each frame, so no CSS
+   transitions), and a soft ground shadow grows as they rise. */
+.dock .px-btn {
+  min-height: 40px;
+  padding: 0 20px;
+  font: 500 14px/1 var(--font-sans);
+  letter-spacing: -0.01em;
+  --r: 10px;
+}
+.dock .px-btn.side {
+  --face: #2c2d36;
+  --side: #4a4b57;
+}
+.dock .px-btn.primary {
+  --face: var(--paper);
+  --side: #c9c5bc;
+}
+.px-slats > span,
+.px-label {
+  transition: none;
+}
+.px-label {
+  transform: translateY(calc(var(--rise-px, 0px) * -1));
+}
+.px-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: var(--r);
+  box-shadow: 0 14px 20px -14px rgba(0, 0, 0, 0.9);
+  opacity: var(--rise, 0);
+  pointer-events: none;
+}
+.px-btn:active:enabled .px-label {
+  transform: none;
+}
+@media (max-width: 650px) {
+  .dock .px-btn {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+}
+#new-run.px-btn {
+  min-height: 40px;
+  padding: 0 22px;
+  font: 500 14px/1 var(--font-sans);
+  letter-spacing: -0.01em;
+}
+@media (max-width: 650px) {
+  #new-run.px-btn {
+    min-height: 34px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+}
+/* Keep the original button padding (7px 11px); only type and motion change. */
+.dock .px-btn,
+#new-run.px-btn {
+  min-height: 0;
+  padding: 7px 11px;
+}
+@media (max-width: 650px) {
+  .dock .px-btn,
+  #new-run.px-btn {
+    min-height: 0;
+    padding: 7px 11px;
+  }
+}
+/* One line box for every dock label so icons don't change button height. */
+.dock .px-btn .px-label {
+  height: 16px;
+  line-height: 16px;
+}
+.dock .px-btn .ask-icon,
+.dock .px-btn .channel-icon {
+  line-height: 16px;
+}
+
+/* Selects: the hover rule used the background shorthand, which wiped the
+   chevron image and faded it back in; change only the colour, and give the
+   text a line box tall enough for descenders. */
+select {
+  line-height: 1.35;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+select:hover {
+  background-color: var(--ink-3);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23fff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 10px 6px;
+}
