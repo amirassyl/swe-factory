@@ -190,8 +190,14 @@ export function taskTools(a: Assignment) {
         {
           title: z.string().min(3).max(800),
           files: z.array(z.string()).min(1).max(24),
+          ...(task.kind === "architecture"
+            ? { dependsOn: z.array(z.string()).max(5).optional() }
+            : {}),
         },
-        async ({ title, files }) => {
+        async ({ title, files, dependsOn = [] }) => {
+          if (dependsOn.some((id: string) => !made.some((prior) => prior.kind === "feature" && prior.id === id)))
+            throw Error("Feature dependencies must reference previously assigned features");
+
           if (
             files.some((f) => !buildFile(f)) ||
             new Set(files).size !== files.length
@@ -239,7 +245,7 @@ export function taskTools(a: Assignment) {
             title,
             role: "Engineer",
             kind: feature ? "feature" : "bug",
-            deps: feature ? ["architecture", "design"] : repairOwner ? [task.id] : [],
+            deps: feature ? ["architecture", "design", ...new Set<string>(dependsOn)] : repairOwner ? [task.id] : [],
             files,
           }, actor);
           board.depend(parent, next);

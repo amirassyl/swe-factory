@@ -83,6 +83,8 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
         steps: [{ action: "visible", selector: "main" }] },
     ]),
     "public/index.html": "<main>Notes</main>",
+    "public/consumer.js": "export {};",
+    "tests/consumer.json": JSON.stringify(suites),
     "public/style.css": "main{color:black}",
     "tests/ui.json": JSON.stringify(suites),
     "tests/style.json": JSON.stringify(suites),
@@ -110,15 +112,20 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
         ["css", ["public/style.css", "tests/style.json"]],
       ])
         await call("board_create", { title: "Implement " + name, files });
+      const consumer = { title: "Integrate UI", files: ["public/consumer.js", "tests/consumer.json"] };
+      await assert.rejects(call("board_create", { ...consumer, dependsOn: ["qa"] }), /previously assigned/);
+      await call("board_create", { ...consumer, dependsOn: [made[0].id] });
     }
     if (a.task.kind === "feature") {
+      if (a.task.title === "Integrate UI")
+        assert.equal(fs.readFileSync(path.join(a.cwd, "public/index.html"), "utf8"), files["public/index.html"]);
       active++;
       peak = Math.max(active, peak);
       await new Promise((resolve) => setTimeout(resolve, 20));
       active--;
     }
     if (a.task.kind === "qa")
-      assert.deepEqual(a.gateResults, { tests: { passed: 2, total: 2 }, holdout: { passed: 2, total: 2 } });
+      assert.deepEqual(a.gateResults, { tests: { passed: 3, total: 3 }, holdout: { passed: 2, total: 2 } });
     if (a.task.kind === "triage") {
       assert.deepEqual(a.diagnosis?.failures.map((f) => f.id), ["AC-1", "AC-2"]);
       const assign = (files: string[]) => call("board_create", { title: "Repair the notes display", files });
