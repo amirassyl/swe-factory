@@ -37,6 +37,7 @@ export async function openAppPage(
     }
   }
   try {
+    const storageWrites: string[] = [];
     if (entry === "served" && fs.existsSync(path.join(app, "src/worker.js")))
       worker = openWorker(app, false);
     await context.routeWebSocket("**/*", (socket) => socket.close());
@@ -63,6 +64,7 @@ export async function openAppPage(
               body: request.postDataBuffer()?.toString(),
             }),
           );
+          if (result.headers.has("set-cookie")) storageWrites.push("Worker Set-Cookie");
           const redirect = result.headers.get("location");
           if (redirect && new URL(redirect, url).origin !== url.origin)
             return route.abort();
@@ -97,7 +99,6 @@ export async function openAppPage(
         },
       });
     });
-    const storageWrites: string[] = [];
     await context.exposeBinding("__factoryStorageWrite", (_source, operation: string) => {
       storageWrites.push(operation);
     });
@@ -105,7 +106,10 @@ export async function openAppPage(
       // DOMStorage protocol events cover property assignments as well as setItem.
       // Observe the remaining common browser persistence APIs before page scripts run.
       const observed: Array<[object | undefined, string[]]> = [
-        [globalThis.IDBObjectStore?.prototype, ["add", "put", "delete", "clear"]],
+        [globalThis.IDBFactory?.prototype, ["deleteDatabase"]],
+        [globalThis.IDBDatabase?.prototype, ["createObjectStore", "deleteObjectStore"]],
+        [globalThis.IDBObjectStore?.prototype, ["add", "put", "delete", "clear", "createIndex", "deleteIndex"]],
+        [globalThis.IDBCursor?.prototype, ["update", "delete"]],
         [globalThis.Cache?.prototype, ["add", "addAll", "put", "delete"]],
         [globalThis.CookieStore?.prototype, ["set", "delete"]],
       ];
@@ -120,6 +124,12 @@ export async function openAppPage(
           } });
         }
       }
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (...args) {
+        const request = open.apply(this, args);
+        request.addEventListener("upgradeneeded", () => (window as any).__factoryStorageWrite("IndexedDB upgrade"));
+        return request;
+      };
       const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
       if (cookie?.set) Object.defineProperty(Document.prototype, "cookie", {
         ...cookie, set(value) {

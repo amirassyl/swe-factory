@@ -5,11 +5,15 @@ import path from "node:path";
 import test from "node:test";
 import { checkApp, scenario } from "../src/gates.js";
 
-async function runFixture(html: string, steps: unknown[], options = {}) {
+async function runFixture(html: string, steps: unknown[], options = {}, worker?: string) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "factory-observations-"));
   try {
     await mkdir(path.join(dir, "public"));
     await writeFile(path.join(dir, "public/index.html"), html);
+    if (worker) {
+      await mkdir(path.join(dir, "src"));
+      await writeFile(path.join(dir, "src/worker.js"), worker);
+    }
     const journey = scenario.parse({ criterion: "AC-1", title: "Browser observation", steps, ...options });
     const [result] = await checkApp(dir, [journey], AbortSignal.timeout(20000));
     return result;
@@ -77,4 +81,20 @@ test("offlineFile runs the real counter from disk and exposes network dependenci
     steps, { entry: "offlineFile" });
   assert.equal(broken.failedStep?.number, 4, broken.detail);
   assert.match(broken.detail ?? "", /Received.*0/);
+});
+
+test("noStorageWrites observes IndexedDB creation and Worker response cookies", async () => {
+  const steps = [{ action: "visible", selector: "#ready" }, { action: "noStorageWrites" }];
+  const db = await runFixture(`<p>Creating</p><script>
+    const request = indexedDB.open("notes", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("notes");
+    request.onsuccess = () => document.querySelector("p").id = "ready";
+  </script>`, steps);
+  assert.equal(db.failedStep?.action.action, "noStorageWrites", db.detail);
+  assert.match(db.detail ?? "", /IndexedDB|createObjectStore/);
+  const cookie = await runFixture(`<p>Waiting</p><script>
+    fetch("/api/cookie").then(() => document.querySelector("p").id = "ready");
+  </script>`, steps, {}, 'export default {fetch(){return new Response("ok",{headers:{"Set-Cookie":"count=1; Path=/"}})}}');
+  assert.equal(cookie.failedStep?.action.action, "noStorageWrites", cookie.detail);
+  assert.match(cookie.detail ?? "", /Set-Cookie/);
 });
