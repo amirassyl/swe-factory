@@ -1,0 +1,75 @@
+/*
+  Scramble design system
+  ----------------------
+  Type: teamLab's system. One system stack, Helvetica with Hiragino Kaku
+  Gothic for Japanese, no webfonts. Small sizes on generous 1.6 leading;
+  headings and labels go bold rather than big.
+
+  Color: teamLab. Near-black ink chrome; all type is white, or black on
+  light fills. No neon: the only colour is the muted worker set below and
+  the city seen through the glass.
+*/
+:root {
+  color-scheme: dark;
+
+  /* Ink (surfaces, darkest to lightest) */
+  --ink-0: #07080a; /* page */
+  --ink-1: #0e0f12; /* surface */
+  --ink-2: #16171c; /* raised: cards, dialogs */
+  --ink-3: #1f2027; /* hover / inset */
+  --line: #26272e;
+  --line-strong: #3a3b45;
+
+  /* Paper (type) */
+  --paper: #f4f1ea;
+
+  /* Worker colours: muted, dusk-toned identity marks for the office.
+     Never neon; they sit inside the night palette. */
+  --worker-violet: #7c74a8;
+  --worker-amber: #b39a6e;
+  --worker-teal: #5f8f99;
+  --worker-rose: #a8728a;
+  --worker-sage: #6f977c;
+  --worker-slate: #6f89ad;
+  --worker-lilac: #9a82ad;
+
+  /* Semantic */
+  --bg: var(--ink-0);
+  --surface: var(--ink-2);
+  --text: #fff; /* all type is white, or black on light fills */
+  --focus: #fff;
+
+  /* Families */
+  --font-sans:
+    Helvetica, Arial, "ヒラギノ角ゴ Pro W3", "Hiragino Kaku Gothic Pro",
+    游ゴシック, "Yu Gothic", YuGothic, Osaka, メイリオ, Meiryo, sans-serif;
+
+  /* Type scale: weight size / line-height. */
+  --brand: 700 20px / 1 var(--font-sans);
+  --h2: 700 20px / 1.5 var(--font-sans);
+  --h2-track: 0;
+  --h3: 600 14px / 1.6 var(--font-sans);
+  --body: 400 16px / 1.6 var(--font-sans);
+  --small: 400 12px / 1.6 var(--font-sans);
+  --label: 700 10px / 1.6 var(--font-sans); /* uppercase, +0.08em */
+  --label-track: 0.08em;
+
+  /* Space (4px base) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+  --gutter: clamp(16px, 4vw, 64px);
+
+  /* Shape and depth */
+  --r-1: 6px;
+  --r-2: 10px;
+  --r-pill: 999px;
+  --glass: rgba(14, 15, 18, 0.72);
+  --glass-line: rgba(244, 241, 234, 0.14);
+  --shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+}

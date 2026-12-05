@@ -13,7 +13,7 @@ const roster = {
   reviewer: "Auditor",
   release: "Distributor",
 };
-const stages = ["Spec", "Design", "Build", "QA", "Review", "Ship"];
+const stages = ["Instructions", "Design", "Develop", "Review", "Launch"];
 const lanes = {
   todo: "To do",
   claimed: "In progress",
@@ -27,8 +27,8 @@ const stageFor = {
   designer: 1,
   engineer: 2,
   qa: 3,
-  reviewer: 4,
-  release: 5,
+  reviewer: 3,
+  release: 4,
 };
 const seen = new Set();
 let state,
@@ -223,11 +223,155 @@ function stageName() {
       task.kind === "holdout"
         ? 1
         : task.kind === "ux"
-          ? 4
+          ? 3
           : stageFor[String(task.role).toLowerCase()],
     )
     .filter(Number.isInteger);
   return stages[Math.min(...stagesInProgress)] ?? "Starting";
+}
+function stageOf(task) {
+  return task.kind === "holdout"
+    ? 1
+    : task.kind === "ux"
+      ? 3
+      : stageFor[String(task.role).toLowerCase()];
+}
+function progressBar() {
+  const tasks = [...state.tasks.values()];
+  const index = (list) => list.map(stageOf).filter(Number.isInteger);
+  const open = index(
+    tasks.filter((t) => ["claimed", "review"].includes(t.status)),
+  );
+  const closed = index(tasks.filter((t) => t.status === "done"));
+  let current = !state.run
+    ? -1
+    : open.length
+      ? Math.min(...open)
+      : closed.length
+        ? Math.max(...closed) + 1
+        : 0;
+  if (finished() && !state.failed) current = stages.length;
+  $("progress-stages").replaceChildren(
+    ...stages.map((name, i) => {
+      const item = el("li");
+      item.append(el("span", name, "step-name"));
+      if (i < current) item.className = "done";
+      if (i === current) {
+        item.className = state.failed ? "failed" : "current";
+        item.setAttribute("aria-current", "step");
+        const inStage = tasks.filter((t) => stageOf(t) === i);
+        const share = inStage.length
+          ? inStage.filter((t) => t.status === "done").length / inStage.length
+          : 0;
+        item.style.setProperty("--fill", Math.max(12, share * 100) + "%");
+      }
+      return item;
+    }),
+  );
+}
+// Both engineers share one desk in the office.
+const stationOf = (id) => roster[id]?.replace(/ \d+$/, "");
+let shownWorker = "";
+function workerPanel() {
+  const ids = Object.keys(roster).filter((id) => stationOf(id) === shownWorker);
+  const working = active().filter((t) => ids.includes(t.owner));
+  const status = $("worker-status");
+  status.textContent = working.length ? "Working" : "Idle";
+  status.className = "eyebrow" + (working.length ? " working" : "");
+  $("worker-title").textContent = shownWorker;
+  const who = (id) => (ids.length > 1 ? roster[id] + " · " : "");
+  const panel = $("worker-panel");
+  panel.replaceChildren(el("h3", "Now"));
+  if (working.length)
+    for (const task of working) {
+      const now = el("div", undefined, "now");
+      now.append(
+        el("strong", task.title || task.id),
+        el("span", who(task.owner) + lanes[task.status]),
+      );
+      panel.append(now);
+    }
+  else panel.append(el("p", "Not on a task right now.", "empty"));
+  const owned = [...state.tasks.values()].filter((t) => ids.includes(t.owner));
+  panel.append(el("h3", "Tasks"));
+  if (owned.length) {
+    const list = el("ul", undefined, "task-list");
+    for (const task of owned) {
+      const item = el("li");
+      item.append(
+        el("span", task.title || task.id),
+        el("small", who(task.owner) + lanes[task.status]),
+      );
+      list.append(item);
+    }
+    panel.append(list);
+  } else panel.append(el("p", "No tasks yet.", "empty"));
+  const history = [...state.messages, ...state.tools]
+    .filter(
+      (e) =>
+        ids.includes(e.agent) ||
+        (e.type === "handoff" &&
+          (ids.includes(e.data.from) || ids.includes(e.data.to))),
+    )
+    .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+    .slice(0, 80);
+  panel.append(el("h3", "History"));
+  if (!history.length) panel.append(el("p", "No activity yet.", "empty"));
+  for (const e of history)
+    panel.append(
+      entry(
+        e,
+        e.type === "handoff"
+          ? "Handoff"
+          : e.type === "tool"
+            ? (e.data.name ?? "Tool")
+            : roster[e.agent],
+        e.type === "handoff"
+          ? handoffText(e)
+          : (e.data.text ?? e.data.detail ?? ""),
+      ),
+    );
+}
+function openWorker(name) {
+  shownWorker = name;
+  workerPanel();
+  if (!$("worker-dialog").open) {
+    openDialog("worker-dialog", office.tag?.(name) ?? $("office-canvas"));
+    growFrom($("worker-dialog"), office.figure?.(name));
+  }
+}
+// Pixel-stepped grow: the panel unfolds out of the agent in chunky frames.
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function growFrom(dialog, from, reverse = false) {
+  if (!from || calm.matches || !dialog.animate) return null;
+  const to = dialog.getBoundingClientRect();
+  const sx = Math.max(0.04, from.width / to.width),
+    sy = Math.max(0.04, from.height / to.height);
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2),
+    dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  const start = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+  const frames = [
+    { transform: start, opacity: 0.4 },
+    { transform: "none", opacity: 1 },
+  ];
+  const timing = {
+    duration: reverse ? 200 : 320,
+    easing: "steps(9, end)",
+    fill: "both",
+  };
+  // Content appears once the box has opened, so text never squashes.
+  const inner = [...dialog.children];
+  inner.forEach((child) =>
+    child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], {
+      ...timing,
+      easing: "steps(3, end)",
+      direction: reverse ? "reverse" : "normal",
+    }),
+  );
+  return dialog.animate(frames, {
+    ...timing,
+    direction: reverse ? "reverse" : "normal",
+  });
 }
 function handoffText(e) {
   const { from, to, title, taskId } = e.data;
@@ -518,7 +662,7 @@ function runControls() {
           ? stageName()
           : state.failed && source === "live" && state.idea
             ? "Retry run"
-            : "Start run";
+            : "I want to build a new project";
   btn.disabled = Boolean(
     waitingForRun || pendingAttempt || (running && !awaitingSpec()),
   );
@@ -534,6 +678,8 @@ function render() {
     state.gates.get("spec-review")?.revision,
   );
   metrics();
+  progressBar();
+  if ($("worker-dialog").open) workerPanel();
   office.setWorkers(
     active()
       .map((t) => roster[t.owner])
@@ -743,7 +889,23 @@ $("ask-form").onsubmit = (e) => {
 };
 document
   .querySelectorAll("dialog .close")
-  .forEach((btn) => (btn.onclick = () => btn.closest("dialog").close()));
+  .forEach((btn) => (btn.onclick = () => closeDialog(btn.closest("dialog"))));
+// The worker panel folds back into its agent; other dialogs close at once.
+function closeDialog(dialog) {
+  const anim =
+    dialog.id === "worker-dialog"
+      ? growFrom(dialog, office.figure?.(shownWorker), true)
+      : null;
+  if (!anim) return dialog.close();
+  anim.onfinish = () => {
+    dialog.close();
+    dialog.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+  };
+}
+$("worker-dialog").addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closeDialog($("worker-dialog"));
+});
 $("run-form").onsubmit = (e) => {
   e.preventDefault();
   const idea = $("run-idea").value.trim();
@@ -788,6 +950,9 @@ $("worker-select")
   .addEventListener("toggle", () => {
     if ($("worker-select").closest("details").open) workerDetail();
   });
+$("office-canvas").addEventListener("worker-select", (e) =>
+  openWorker(e.detail.name),
+);
 office.mount($("office-canvas"));
 setInterval(() => {
   if (source === "live" && state.start !== null && !finished())

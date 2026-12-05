@@ -3,45 +3,48 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#171827" />
+    <meta name="theme-color" content="#07080a" />
     <title>Scramble · SWE Factory</title>
+    <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="styles.css" />
     <script defer src="office.js"></script>
+    <script defer src="pixel-buttons.js"></script>
     <script type="module" src="app.js"></script>
   </head>
   <body>
-    <header class="masthead">
-      <h1>
-        <a class="brand" href="./"
-          ><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span
-          >Scramble</a
-        >
-      </h1>
-    </header>
     <main>
       <section class="studio" aria-label="Factory office">
+        <h1 class="brand">Scramble</h1>
         <div class="scene">
           <canvas
             id="office-canvas"
             width="640"
             height="336"
             role="img"
-            aria-label="Eight workers in the Scramble office. Read their current tasks in Run details and their updates in Team channel."
+            aria-label="Seven workers in the Scramble office. Read their current tasks in Run details and their updates in Activity feed."
           ></canvas>
         </div>
-        <p id="office-update" role="status"></p>
-        <nav class="dock" aria-label="Office controls">
-          <button id="ask-open" aria-haspopup="dialog">
-            <span aria-hidden="true" class="ask-icon">✧</span>Ask Scramble
-          </button>
-          <div class="action">
-            <button id="new-run" class="primary">Start run</button>
-            <p id="run-reason" role="status"></p>
-          </div>
-          <button id="channel-open" aria-haspopup="dialog">
-            <span aria-hidden="true" class="channel-icon">≡</span>Team channel
-          </button>
-        </nav>
+        <div class="hud">
+          <p id="office-update" role="status"></p>
+          <nav class="dock" aria-label="Office controls">
+            <button id="ask-open" class="side" aria-haspopup="dialog">
+              <span aria-hidden="true" class="ask-icon">✧</span>Ask Scramble
+            </button>
+            <div class="action">
+              <button id="new-run" class="primary">I want to build a new project</button>
+              <p id="run-reason" role="status"></p>
+            </div>
+            <button id="channel-open" class="side" aria-haspopup="dialog">
+              <span aria-hidden="true" class="channel-icon">≡</span>Activity feed
+            </button>
+          </nav>
+          <nav class="progress" aria-label="Project progress">
+            <div class="progress-head">
+              <span>Project progress</span>
+            </div>
+            <ol id="progress-stages"></ol>
+          </nav>
+        </div>
       </section>
       <div class="workbench">
         <section
@@ -109,7 +112,7 @@
             ><select id="source">
               <option value="live">Live engine</option>
               <option value="replay">Saved replay</option>
-              <option value="demo">Demo replay</option>
+              <option value="demo">Demo</option>
             </select></label
           >
         </div>
@@ -149,7 +152,7 @@
       </div>
     </main>
     <dialog id="run-dialog" aria-labelledby="run-title">
-      <form id="run-form">
+      <form id="run-form" novalidate>
         <div class="section-heading">
           <h2 id="run-title">Start a run</h2>
           <button class="close" aria-label="Close" type="button">×</button>
@@ -172,7 +175,7 @@
         <button class="close" aria-label="Close" type="button">×</button>
       </div>
       <div id="ask-history" role="log" aria-label="Conversation"></div>
-      <form id="ask-form">
+      <form id="ask-form" novalidate>
         <label for="ask-input">Ask about this run</label>
         <div class="composer">
           <input
@@ -185,9 +188,19 @@
         </div>
       </form>
     </dialog>
+    <dialog id="worker-dialog" aria-labelledby="worker-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow" id="worker-status"></p>
+          <h2 id="worker-title"></h2>
+        </div>
+        <button class="close" aria-label="Close" type="button">×</button>
+      </div>
+      <div id="worker-panel"></div>
+    </dialog>
     <dialog id="channel-dialog" aria-labelledby="channel-title">
       <div class="section-heading">
-        <h2 id="channel-title">Team channel</h2>
+        <h2 id="channel-title">Activity feed</h2>
         <span id="post-count"></span
         ><button class="close" aria-label="Close" type="button">×</button>
       </div>
