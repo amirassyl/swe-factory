@@ -17,6 +17,7 @@ import {
   featureTests,
   readJson,
   validateHoldout,
+  selectorErrors,
   type Finding,
 } from "./gates.js";
 import { release } from "./release.js";
@@ -77,8 +78,26 @@ type Runtime = {
   agent: typeof runAgent;
   check: typeof checkApp;
   release: typeof release;
+  lint?: typeof selectorErrors;
 };
-const runtime: Runtime = { agent: runAgent, check: checkApp, release };
+const runtime: Runtime = {
+  agent: runAgent,
+  check: checkApp,
+  release,
+  lint: selectorErrors,
+};
+
+const REWORKABLE = new Set<Task["kind"]>([
+  "architecture",
+  "design",
+  "holdout",
+  "feature",
+  "bug",
+  "triage",
+  "qa",
+  "review",
+  "ux",
+]);
 
 export async function runFactory(
   options: RunOptions,
@@ -109,7 +128,9 @@ export async function runFactory(
   // Exclusive marker prevents two simultaneous callers from reusing an ID.
   fs.writeFileSync(
     path.join(dir, "run.json"),
-    JSON.stringify({ idea, run, provider, maxCost, maxMinutes }),
+    // pid lets the dashboard tell a run that is still working from one whose
+    // process exited (for example when the server restarted).
+    JSON.stringify({ idea, run, provider, maxCost, maxMinutes, pid: process.pid }),
     { flag: "wx" },
   );
   const emit = makeEmitter(dir, run, options.onEvent);
@@ -127,6 +148,7 @@ export async function runFactory(
   let failure: unknown;
   const retries = new Map<string, number>();
   const diagnostics = new Map<string, NonNullable<Assignment["diagnosis"]>>();
+  const rework = new Map<string, string>();
   let revision = 1;
   let specRevision: Assignment["specRevision"];
   emit("factory", "Factory", "msg", { text: idea, idea, provider });
@@ -163,7 +185,11 @@ export async function runFactory(
       ...unit.filter((r) => !r.passed).map((r) => ({ ...r, suite: "feature" as const })),
       ...holdout.filter((r) => !r.passed).map((r) => ({ ...r, suite: "holdout" as const })),
     ];
-    if (!failed.length) return { holdout, gateResults };
+    if (!failed.length) {
+      // Count consecutive failures: a pass earns later repairs a fresh budget.
+      retries.delete(task.id);
+      return { holdout, gateResults };
+    }
     const diagnosis = board.create({
       id: "triage-" + (board.tasks.size + 1),
       title: "Diagnose failed checks for " + [...new Set(failed.map((r) => r.id))].join(", "),
@@ -190,7 +216,8 @@ export async function runFactory(
     if (worktree) {
       cwd = path.join(dir, "worktrees", task.id);
       fs.mkdirSync(path.dirname(cwd), { recursive: true });
-      git(app, "worktree", "add", "-b", branch, cwd, "HEAD");
+      // -B: a task sent back for rework starts again from a fresh branch.
+      git(app, "worktree", "add", "-B", branch, cwd, "HEAD");
     }
     try {
       const verified = task.kind === "qa" ? await verify(actor, task) : undefined;
@@ -206,6 +233,7 @@ export async function runFactory(
         budget,
         gateResults: verified?.gateResults,
         diagnosis: diagnostics.get(task.id),
+        rework: rework.get(task.id),
         ...(task.kind === "spec" ? { specRevision } : {}),
         signal,
       });
@@ -261,12 +289,41 @@ export async function runFactory(
           return;
         }
       }
-      if (task.kind === "holdout") validateHoldout(app, dir);
+      if (task.kind === "holdout") {
+        // A broken check suite goes back to its author with the reason,
+        // instead of stopping the run or failing a working app later.
+        let problem: string | undefined;
+        try {
+          const errors = await (services.lint?.(validateHoldout(app, dir), signal) ?? []);
+          if (errors.length)
+            problem =
+              "These checks cannot run (invalid selectors or scripts that do not compile). Rewrite them and keep the same intent:\n" +
+              errors.join("\n");
+        } catch (error) {
+          if (signal.aborted) throw error;
+          problem = String(error instanceof Error ? error.message : error);
+        }
+        if (problem) {
+          rework.set(task.id, problem);
+          emit(actor.name, actor.role, "msg", {
+            text: "Rewriting hidden checks that could not run.",
+          });
+          retry(task);
+          return;
+        }
+        rework.delete(task.id);
+      }
       if (task.kind === "feature" || task.kind === "bug") {
         for (const name of outcome.written.filter((n) =>
           n.startsWith("tests/"),
         )) {
-          suite.parse(readJson(path.join(cwd, name)));
+          const tests = suite.parse(readJson(path.join(cwd, name)));
+          // A test that cannot run is sent back now, not found later by QA.
+          const errors = await (services.lint?.(tests, signal) ?? []);
+          if (errors.length)
+            throw Error(
+              name + " has checks that cannot run. Fix them:\n" + errors.join("\n"),
+            );
         }
       }
       if ((task.kind === "review" || task.kind === "ux") && outcome.created) {
@@ -323,7 +380,25 @@ export async function runFactory(
         }
       }
       task.artifacts = outcome.written;
+      rework.delete(task.id);
       board.status(task, "done");
+    } catch (error) {
+      // No dead ends: a build task that errors or reports itself blocked goes
+      // back to its author with the reason, within the usual retry limit.
+      // Only the spec can stop a run (an idea the factory cannot build), plus
+      // cancellation, the cost cap and an exhausted retry limit.
+      const reason = String(error instanceof Error ? error.message : error);
+      if (
+        signal.aborted ||
+        !REWORKABLE.has(task.kind) ||
+        /^(Cost cap reached|Repair limit reached)/.test(reason)
+      )
+        throw error;
+      rework.set(task.id, reason);
+      emit(actor.name, actor.role, "msg", {
+        text: "Sent back for another attempt: " + reason.slice(0, 200),
+      });
+      retry(task);
     } finally {
       if (worktree) git(app, "worktree", "remove", "--force", cwd);
     }

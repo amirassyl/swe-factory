@@ -21,6 +21,7 @@ export async function openAppPage(
   app: string,
   options: BrowserContextOptions = {},
   entry: "served" | "offlineFile" = "served",
+  setup?: string,
 ) {
   const context = await browser.newContext({
     ...options,
@@ -149,6 +150,8 @@ export async function openAppPage(
           (window as any).__factoryBlockedRequest(event.blockedURI);
       });
     });
+    // A scenario's setup runs before the app's scripts on every load.
+    if (setup) await context.addInitScript({ content: setup });
     const page = await context.newPage();
     const protocol = await context.newCDPSession(page);
     for (const event of ["domStorageItemAdded", "domStorageItemUpdated", "domStorageItemRemoved", "domStorageItemsCleared"] as const) {

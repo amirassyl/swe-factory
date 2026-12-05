@@ -65,7 +65,9 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
     active = 0,
     peak = 0,
     shipAttempts = 0,
-    specAttempts = 0;
+    specAttempts = 0,
+    holdoutAttempts = 0,
+    cssAttempts = 0;
   const suites = [
     {
       criterion: "AC-1",
@@ -116,6 +118,18 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       await assert.rejects(call("board_create", { ...consumer, dependsOn: ["qa"] }), /previously assigned/);
       await call("board_create", { ...consumer, dependsOn: [made[0].id] });
     }
+    // A blocked or failing build task is sent back with the reason instead
+    // of stopping the run; worktree tasks restart from a fresh branch.
+    if (a.task.kind === "holdout" && ++holdoutAttempts === 1)
+      throw Error("QA blocked: the runner cannot answer confirm dialogs");
+    if (a.task.kind === "holdout")
+      assert.match(a.rework ?? "", /cannot answer confirm dialogs/);
+    if (a.task.title === "Implement css" && ++cssAttempts === 1) {
+      await call("write_file", { name: "public/style.css", content: "half done" });
+      throw Error("Missing assigned artifacts for " + a.task.id);
+    }
+    if (a.task.title === "Implement css")
+      assert.match(a.rework ?? "", /Missing assigned artifacts/);
     if (a.task.kind === "feature") {
       if (a.task.title === "Integrate UI")
         assert.equal(fs.readFileSync(path.join(a.cwd, "public/index.html"), "utf8"), files["public/index.html"]);
@@ -133,7 +147,7 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       await assert.rejects(() => assign(["public/index.html"]), /inspected/);
       for (const name of ["public/index.html", "public/style.css", "tests/ui.json"])
         await call("read_file", { name });
-      await assert.rejects(() => assign(["tests/ui.json"]), /read-only/);
+      await assert.rejects(() => assign(["tests/consumer.json"]), /inspected/);
       await assert.rejects(() => assign(["public/index.html", "public/style.css"]), /per affected feature/);
       await assign(["public/index.html"]);
     }
@@ -211,6 +225,8 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       },
     );
     assert.equal(result.url, "/preview/test-run/");
+    assert.equal(holdoutAttempts, 2);
+    assert.equal(cssAttempts, 2);
     const transfers = events.filter((e) => e.type === "handoff");
     const toArchitect = transfers.filter((e) => e.data.from === "pm" && e.data.to === "architect");
     assert.equal(toArchitect.length, 1);

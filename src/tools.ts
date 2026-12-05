@@ -43,6 +43,8 @@ export type Assignment = {
     feedback: string;
   };
   budget?: number;
+  /** Why the previous attempt at this task was sent back. */
+  rework?: string;
   signal: AbortSignal;
 };
 export function taskTools(a: Assignment) {
@@ -227,8 +229,10 @@ export function taskTools(a: Assignment) {
             parent = board.require(a.diagnosis.gate);
             if (!parent.deps.includes(task.id))
               throw Error("Diagnosis does not belong to this gate");
-            if (files.some((f) => f.startsWith("tests/") || !inspected.has(f)))
-              throw Error("Assign only inspected implementation files; test suites are read-only");
+            // A feature's own test suite can be repaired when the test itself is
+            // wrong; the hidden acceptance scenarios never can.
+            if (files.some((f) => !inspected.has(f)))
+              throw Error("Assign only files you inspected");
             repairOwner = [...board.tasks.values()].find((owner) =>
               owner.kind === "feature" && owner.status === "done" &&
               files.every((f) => owner.files.includes(f)),

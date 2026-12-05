@@ -7,7 +7,10 @@ import {
   approvalBehaviors,
   checkApp,
   draftCriteriaSchema,
+  normalizeSelector,
   parseHoldout,
+  selectorErrors,
+  textFilter,
 } from "../src/gates.js";
 
 test("text assertions read edited field values and ordinary page text", async (t) => {
@@ -193,4 +196,111 @@ test("a failed count preserves its step, selector and observed mismatch", async 
   assert.deepEqual(result.failedStep, { number: 2, action });
   assert.match(result.detail ?? "", /Expected[^\n]*2/);
   assert.match(result.detail ?? "", /Received[^\n]*1/);
+});
+
+test("role selectors written with [exact=true] become Playwright's exact-name syntax", () => {
+  assert.equal(
+    normalizeSelector("role=button[name='Delete note'][exact=true]"),
+    "role=button[name='Delete note' s]",
+  );
+  assert.equal(
+    normalizeSelector('#list >> role=button[name="Walk"][exact=false]'),
+    '#list >> role=button[name="Walk"]',
+  );
+  assert.equal(normalizeSelector("#save-note:disabled"), "#save-note:disabled");
+});
+
+test("text-matches keeps regex escapes and invalid selectors are reported before checks run", async () => {
+  assert.deepEqual(textFilter("#error:text-matches('\\S')")?.hasText, /\S/);
+  const step = (selector: string) => ({ action: "visible" as const, selector });
+  const errors = await selectorErrors(
+    [
+      { criterion: "AC-1", title: "ok", steps: [step("#a:has-text('x')"), step("role=button[name='Go' s]")] },
+      { criterion: "AC-1", title: "bad", steps: [step("role=button[name='Go'][pressed=maybe]")] },
+    ],
+    new AbortController().signal,
+  );
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^bad: role=button/);
+});
+
+test("setup scripts and script checks cover dates, native dialogs, storage failure and styles", async (t) => {
+  const app = await mkdtemp(path.join(os.tmpdir(), "factory-script-"));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  await mkdir(path.join(app, "public"));
+  await writeFile(
+    path.join(app, "public/index.html"),
+    `<p id="day"></p><button id="del" style="color: rgb(200, 0, 0)">Delete</button><p id="msg"></p>
+<script>
+  document.getElementById("day").textContent = new Date().toISOString().slice(0, 10);
+  document.getElementById("del").onclick = () => {
+    if (!confirm("Delete this entry?")) return;
+    try { localStorage.setItem("x", "1"); document.getElementById("msg").textContent = "Deleted"; }
+    catch { document.getElementById("msg").textContent = "Could not save"; }
+  };
+</script>`,
+  );
+  const setup = `
+    const fixed = new Date("2026-03-14T09:00:00Z").getTime();
+    const RealDate = Date;
+    Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } };
+    window.__dialogs = [];
+    window.confirm = (m) => { window.__dialogs.push(m); return true; };
+    Storage.prototype.setItem = () => { throw new Error("quota"); };`;
+  const results = await checkApp(
+    app,
+    [
+      {
+        criterion: "AC-1",
+        title: "Fixed date, confirm, failed save and colour",
+        setup,
+        steps: [
+          { action: "text", selector: "#day", value: "2026-03-14" },
+          { action: "click", selector: "#del" },
+          { action: "text", selector: "#msg", value: "Could not save" },
+          { action: "script", code: "return window.__dialogs;", expected: ["Delete this entry?"] },
+          {
+            action: "script",
+            code: "return getComputedStyle(document.querySelector('#del')).color;",
+            expected: "rgb(200, 0, 0)",
+          },
+        ],
+      },
+    ],
+    AbortSignal.timeout(20000),
+  );
+  assert.deepEqual(results.map((r) => [r.passed, r.detail]), [[true, undefined]]);
+});
+
+test("scripts that do not compile are reported and viewports size the page", async (t) => {
+  const errors = await selectorErrors(
+    [
+      {
+        criterion: "AC-1",
+        title: "raw newline in a string",
+        steps: [{ action: "script", code: "return 'a\nb';", expected: "a\nb" }],
+      },
+    ],
+    new AbortController().signal,
+  );
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^raw newline in a string: script does not compile/);
+
+  const app = await mkdtemp(path.join(os.tmpdir(), "factory-viewport-"));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  await mkdir(path.join(app, "public"));
+  await writeFile(path.join(app, "public/index.html"), "<p>hi</p>");
+  const [result] = await checkApp(
+    app,
+    [
+      {
+        criterion: "AC-1",
+        title: "Phone width",
+        viewport: { width: 375, height: 812 },
+        steps: [{ action: "script", code: "return innerWidth;", expected: 375 }],
+      },
+    ],
+    AbortSignal.timeout(20000),
+  );
+  assert.equal(result.passed, true, result.detail);
 });

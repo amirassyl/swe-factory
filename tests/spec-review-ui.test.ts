@@ -46,6 +46,8 @@ test("a user can revise a live spec, refresh, and approve its replacement", { ti
   await expect(page.locator("#idea")).toHaveText(draft.request);
   await expect(page.getByText(draft.behaviors[0])).toBeVisible();
   await expect(page.getByText(draft.assumptions[0])).toBeVisible();
+  // Until the spec is approved, the project shows only its spec.
+  await expect(page.locator("#build-step")).toBeHidden();
   await page.getByRole("button", { name: "Revise", exact: true }).click();
   const feedback = page.getByLabel("What should change?");
   await feedback.fill("  ");
@@ -67,4 +69,5 @@ test("a user can revise a live spec, refresh, and approve its replacement", { ti
   await page.getByRole("button", { name: "Approve spec" }).click();
   assert.deepEqual(await second, { revision: 2, action: "approve" });
   await expect(page.getByText("The team is building from this spec.")).toBeVisible();
+  await expect(page.locator("#build-step")).toBeVisible();
 });

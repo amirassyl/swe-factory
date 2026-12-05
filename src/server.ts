@@ -48,6 +48,38 @@ function records(file: string): unknown[] {
     .map((line) => JSON.parse(line));
 }
 
+function processAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+// A run that never reached ship or failure and whose process is gone stopped
+// mid-flight. Journal that once, so the dashboard offers Retry run instead of
+// showing workers busy forever.
+export function journalInterrupted(root: string, id: string, active?: string) {
+  if (id === active) return false;
+  const dir = path.join(root, id);
+  let pid: unknown;
+  try {
+    pid = JSON.parse(fs.readFileSync(path.join(dir, "run.json"), "utf8")).pid;
+  } catch {
+    return false;
+  }
+  if (typeof pid !== "number" || pid === process.pid || processAlive(pid)) return false;
+  const log = path.join(dir, "events.jsonl");
+  if (!fs.existsSync(log)) return false;
+  const events = records(log) as Array<{ type?: string; data?: { status?: string } }>;
+  if (events.some((e) => e.type === "ship" || e.data?.status === "failed")) return false;
+  makeEmitter(dir, id)("factory", "Factory", "msg", {
+    status: "failed",
+    text: "The run stopped because the Scramble server restarted. Retry run to start again.",
+  });
+  return true;
+}
+
 export function createDashboard(
   root: string,
   startRun: StartRun,
@@ -212,6 +244,7 @@ export function createDashboard(
     function tick() {
       try {
         const log = latestLog(root);
+        if (log && log.id !== id) journalInterrupted(root, log.id, active);
         if (!log || (id === log.id && modified === log.modified)) return;
         if (id !== log.id) {
           id = log.id;

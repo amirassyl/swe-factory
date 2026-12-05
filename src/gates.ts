@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import vm from "node:vm";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { z } from "zod";
@@ -24,6 +25,14 @@ const stepSchema = z.discriminatedUnion("action", [
     selector: z.string(),
     key: z.string(),
   }),
+  // General-purpose check: an async function body run in the page; its
+  // return value must equal expected. Reads anything the page can (computed
+  // styles, dialogs a setup script recorded, storage, the clock).
+  z.object({
+    action: z.literal("script"),
+    code: z.string().min(1).max(4000),
+    expected: z.json(),
+  }),
   z.object({ action: z.literal("noStorageWrites") }),
   z.object({ action: z.literal("noNetwork") }),
   z.object({ action: z.literal("sameDocument") }),
@@ -41,11 +50,21 @@ const stepSchema = z.discriminatedUnion("action", [
   }),
 ]);
 function isAssertion(step: z.infer<typeof stepSchema>) {
-  return ["text", "visible", "count", "unit", "sameDocument", "noNetwork", "noStorageWrites"].includes(step.action);
+  return ["text", "visible", "count", "unit", "script", "sameDocument", "noNetwork", "noStorageWrites"].includes(step.action);
 }
 export const scenario = z
   .object({
     entry: z.enum(["served", "offlineFile"]).optional(),
+    // Script run before the app's own code on every page load: fix the date,
+    // stub window.confirm/alert/prompt, make storage throw, seed data.
+    setup: z.string().min(1).max(4000).optional(),
+    // Browser window size, for responsive layouts (e.g. 375 x 812 for a phone).
+    viewport: z
+      .object({
+        width: z.number().int().min(200).max(3000),
+        height: z.number().int().min(200).max(3000),
+      })
+      .optional(),
     criterion: z.string().min(1),
     title: z.string().min(1),
     outcome: z.string().trim().min(1).optional(),
@@ -155,7 +174,11 @@ export function textFilter(selector: string) {
   const match = TEXT_PSEUDO.exec(selector.trim());
   if (!match) return undefined;
   const [, base, kind, , raw, , flags = ""] = match;
-  const value = raw.replace(/\\(.)/g, "$1");
+  // Unescape only the quote: in :text-matches a backslash belongs to the regex (\\S, \\d).
+  const value =
+    kind === "text-matches"
+      ? raw.replace(/\\(["'])/g, "$1")
+      : raw.replace(/\\(.)/g, "$1");
   const hasText =
     kind === "text-matches"
       ? new RegExp(value, flags)
@@ -164,11 +187,62 @@ export function textFilter(selector: string) {
         : new RegExp(escapeRegExp(value), "i");
   return { base, hasText };
 }
-function locate(page: import("@playwright/test").Page, selector: string) {
+// Models often write Playwright's getByRole option as an attribute:
+// role=button[name='X'][exact=true]. Rewrite it to the real syntax, [name='X' s].
+const EXACT_ROLE = /\[name=(["'])((?:\\.|(?!\1).)*)\1\s*([is])?\]\s*\[exact=(true|false)\]/g;
+export function normalizeSelector(selector: string) {
+  return selector.replace(EXACT_ROLE, (_, q, name, flag, exact) =>
+    "[name=" + q + name + q + (exact === "true" ? " s" : flag ? " " + flag : "") + "]",
+  );
+}
+function locate(page: import("@playwright/test").Page, raw: string) {
+  const selector = normalizeSelector(raw);
   const filter = textFilter(selector);
   return filter
     ? page.locator(filter.base).filter({ hasText: filter.hasText })
     : page.locator(selector);
+}
+// Compile every selector against a blank page, so a suite with invalid syntax
+// goes back to its author instead of failing as if the app were broken.
+export async function selectorErrors(tests: Scenario[], signal: AbortSignal) {
+  signal.throwIfAborted();
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent("<p></p>");
+    const errors: string[] = [];
+    // Scripts must at least compile; a syntax error is the author's to fix.
+    const compile = (title: string, label: string, code: string, wrap: boolean) => {
+      try {
+        new vm.Script(wrap ? "(async () => {\n" + code + "\n})" : code);
+      } catch (error) {
+        errors.push(
+          title + ": " + label + " does not compile -> " +
+            String(error instanceof Error ? error.message : error) +
+            ' (in JSON, a JavaScript "\\n" escape must be written "\\\\n")',
+        );
+      }
+    };
+    for (const test of tests) {
+      if (test.setup) compile(test.title, "setup", test.setup, false);
+      for (const step of test.steps)
+        if (step.action === "script") compile(test.title, "script", step.code, true);
+    }
+    for (const test of tests)
+      for (const step of test.steps)
+        if ("selector" in step && typeof step.selector === "string")
+          try {
+            await locate(page, step.selector).count();
+          } catch (error) {
+            const message = String(error instanceof Error ? error.message : error)
+              .replace(/^locator\.count:\s*/, "")
+              .split("\n")[0];
+            errors.push(test.title + ": " + step.selector + " -> " + message);
+          }
+    return [...new Set(errors)];
+  } finally {
+    await browser.close().catch(() => {});
+  }
 }
 export function validateHoldout(app: string, dir: string) {
   return parseHoldout(
@@ -210,7 +284,13 @@ export async function checkApp(
       let session: Awaited<ReturnType<typeof openAppPage>> | undefined;
       let failedStep: Finding["failedStep"];
       try {
-        session = await openAppPage(browser, app, {}, test.entry);
+        session = await openAppPage(
+          browser,
+          app,
+          test.viewport ? { viewport: test.viewport } : {},
+          test.entry,
+          test.setup,
+        );
         const { page } = session;
         for (const [index, s] of test.steps.entries()) {
           failedStep = { number: index + 1, action: s };
@@ -229,6 +309,15 @@ export async function checkApp(
                 name: s.export,
                 args: JSON.stringify(s.args),
               },
+            );
+            expect(result).toEqual(s.expected);
+            continue;
+          }
+          if (s.action === "script") {
+            // Evaluated as a string through the protocol, so the app's CSP
+            // does not block it.
+            const result = await page.evaluate(
+              "(async () => {\n" + s.code + "\n})()",
             );
             expect(result).toEqual(s.expected);
             continue;
