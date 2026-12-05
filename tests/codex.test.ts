@@ -62,7 +62,7 @@ test("Codex calls the assigned tools over stdio and writes only validated artifa
     title: "Define notes requirements",
     role: "PM",
     deps: [],
-    files: ["SPEC.md", "criteria.json"],
+    files: ["SPEC.md", "criteria.json", "assumptions.json"],
     kind: "spec",
   });
   const pmResult = await runAgent({
@@ -70,11 +70,40 @@ test("Codex calls the assigned tools over stdio and writes only validated artifa
     actor: { name: "pm", role: "PM" },
     task: spec,
   });
-  assert.deepEqual(pmResult.written, ["SPEC.md", "criteria.json"]);
+  assert.deepEqual(pmResult.written, [
+    "SPEC.md",
+    "criteria.json",
+    "assumptions.json",
+  ]);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(dir, "assumptions.json"), "utf8")),
+    ["Notes are private to this browser."],
+  );
   assert.match(fs.readFileSync(path.join(dir, "SPEC.md"), "utf8"), /AC-1/);
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(dir, "criteria.json"), "utf8"))[0]
       .title,
     "A saved note survives reload.",
+  );
+  const ux = board.create({
+    id: "ux",
+    title: "Review interaction",
+    role: "Designer",
+    kind: "ux",
+    deps: [],
+    files: [],
+  });
+  fs.writeFileSync(
+    path.join(dir, "public/index.html"),
+    `<button onclick="this.textContent='Submitted'">Send</button>`,
+  );
+  await runAgent({
+    ...assignment,
+    signal: AbortSignal.timeout(30000),
+    actor: { name: "designer", role: "Designer" },
+    task: ux,
+  });
+  assert.ok(
+    !board.messages.some((message) => message.text === "premature observation"),
   );
 });

@@ -45,6 +45,31 @@
           ><button id="speed" aria-label="Playback speed">1×</button>
         </div>
       </section>
+      <section id="spec-review" class="spec-review" aria-labelledby="spec-title" hidden>
+        <div class="section-heading">
+          <h2 id="spec-title">Review spec</h2>
+          <span class="mono" id="spec-version"></span>
+        </div>
+        <p id="spec-status" role="status"></p>
+        <div id="spec-draft">
+          <h3>Proposed behaviors</h3>
+          <ul id="spec-behaviors"></ul>
+          <h3>Assumptions that affect the build</h3>
+          <ul id="spec-assumptions"></ul>
+          <p id="spec-no-assumptions" hidden>None flagged.</p>
+          <div id="spec-actions">
+            <button type="button" class="primary" id="spec-approve">Approve spec</button>
+            <button type="button" id="spec-revise" aria-controls="spec-changes" aria-expanded="false">Revise</button>
+          </div>
+          <form id="spec-changes" method="post" aria-label="Request a spec revision" hidden>
+            <label id="changes-label" for="spec-feedback">What should change?</label>
+            <textarea id="spec-feedback" name="feedback" rows="3" maxlength="8000" required></textarea>
+            <button type="submit" class="primary" id="spec-send">Request revision</button>
+            <button type="button" id="spec-cancel">Cancel</button>
+          </form>
+        </div>
+        <p id="spec-error" role="alert"></p>
+      </section>
       <div class="workspace">
         <section class="floor-section" aria-labelledby="floor-title">
           <div class="section-heading">

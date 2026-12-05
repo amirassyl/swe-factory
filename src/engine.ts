@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
+import { reviewSpec } from "./spec-review.js";
+import type { Assignment } from "./tools.js";
 import { Board, type Actor, type Task } from "./board.js";
 import { makeEmitter, type FactoryEvent } from "./events.js";
 import { initApp, git, buildFile } from "./workspace.js";
@@ -42,7 +45,7 @@ export function seedBoard(board: Board) {
     "Define the acceptance criteria",
     "PM",
     [],
-    ["SPEC.md", "criteria.json"],
+    ["SPEC.md", "criteria.json", "assumptions.json"],
   );
   add(
     "architecture",
@@ -121,6 +124,8 @@ export async function runFactory(
   const active = new Map<string, Promise<void>>();
   let failure: unknown;
   const retries = new Map<string, number>();
+  let revision = 1;
+  let specRevision: Assignment["specRevision"];
   emit("factory", "Factory", "msg", { text: idea, idea, provider });
   const app = initApp(dir, run);
   seedBoard(board);
@@ -176,7 +181,8 @@ export async function runFactory(
     // commits and merges below are synchronous, serializing the merge queue.
     const base = git(app, "rev-parse", "HEAD");
     let cwd = app;
-    const branch = "task-" + task.id;
+    const branch =
+      task.kind === "spec" ? "spec-draft-" + revision : "task-" + task.id;
     const worktree = task.files.some((f) => f !== "holdout.json");
     if (worktree) {
       cwd = path.join(dir, "worktrees", task.id);
@@ -194,6 +200,7 @@ export async function runFactory(
         dir,
         idea,
         budget,
+        ...(task.kind === "spec" ? { specRevision } : {}),
         signal,
       });
       if (outcome.cost !== null) cost += outcome.cost;
@@ -214,8 +221,38 @@ export async function runFactory(
         throw Error(
           "Architecture must assign at least two features and an entry point",
         );
-      if (task.kind === "spec")
-        criteriaSchema.parse(readJson(path.join(cwd, "criteria.json")));
+      if (task.kind === "spec") {
+        const criteria = criteriaSchema.parse(
+          readJson(path.join(cwd, "criteria.json")),
+        );
+        const assumptions = z
+          .array(z.string().trim().min(1))
+          .parse(readJson(path.join(cwd, "assumptions.json")));
+        const draft = {
+          revision,
+          request: idea,
+          behaviors: criteria.map((c) => c.id + " · " + c.title),
+          assumptions,
+        };
+        board.status(task, "review");
+        const decisionPending = reviewSpec(dir, draft, signal);
+        emit(actor.name, actor.role, "gate", { name: "spec-review", ...draft });
+        const decision = await decisionPending;
+        signal.throwIfAborted();
+        if (decision.action === "revise") {
+          specRevision = {
+            previousSpec: fs.readFileSync(path.join(cwd, "SPEC.md"), "utf8"),
+            behaviors: draft.behaviors,
+            assumptions,
+            feedback: decision.feedback,
+          };
+          revision++;
+          task.owner = null;
+          task.artifacts = [];
+          board.status(task, "todo");
+          return;
+        }
+      }
       if (task.kind === "holdout") validateHoldout(app, dir);
       if (task.kind === "feature" || task.kind === "bug") {
         for (const name of outcome.written.filter((n) =>
@@ -259,7 +296,7 @@ export async function runFactory(
           }));
         emit(actor.name, actor.role, "ship", { ...shipped, criteria });
       }
-      board.status(task, "review");
+      if (task.status !== "review") board.status(task, "review");
       if (worktree) {
         git(cwd, "add", "--", ...outcome.written);
         if (!git(cwd, "diff", "--cached", "--stat").trim())

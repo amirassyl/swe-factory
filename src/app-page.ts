@@ -1,0 +1,97 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { Browser, BrowserContextOptions } from "@playwright/test";
+import { openWorker } from "./worker.js";
+import { validFile } from "./workspace.js";
+
+const mime: Record<string, string> = {
+  ".html": "text/html",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
+  ".txt": "text/plain",
+};
+
+// Each journey gets independent browser storage and ephemeral Worker KV.
+export async function openAppPage(
+  browser: Browser,
+  app: string,
+  options: BrowserContextOptions = {},
+) {
+  const context = await browser.newContext({
+    ...options,
+    serviceWorkers: "block",
+    acceptDownloads: false,
+  });
+  let worker: ReturnType<typeof openWorker> | undefined;
+  async function close() {
+    try {
+      await context.close();
+    } finally {
+      await worker?.close();
+    }
+  }
+  try {
+    if (fs.existsSync(path.join(app, "src/worker.js")))
+      worker = openWorker(app, false);
+    await context.routeWebSocket("**/*", (socket) => socket.close());
+    await context.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== "http://factory.test") return route.abort();
+      if (url.pathname.startsWith("/api/") && worker) {
+        try {
+          const request = route.request();
+          const result = await worker.fetch(
+            new Request(url, {
+              method: request.method(),
+              headers: request.headers(),
+              body: request.postDataBuffer()?.toString(),
+            }),
+          );
+          const redirect = result.headers.get("location");
+          if (redirect && new URL(redirect, url).origin !== url.origin)
+            return route.abort();
+          return await route.fulfill({
+            status: result.status,
+            headers: Object.fromEntries(result.headers),
+            body: Buffer.from(await result.arrayBuffer()),
+          });
+        } catch {
+          return route.fulfill({
+            status: 502,
+            body: "Worker request failed",
+          });
+        }
+      }
+      let name: string;
+      try {
+        name = decodeURIComponent(url.pathname.slice(1)) || "index.html";
+      } catch {
+        return route.abort();
+      }
+      if (!validFile(name)) return route.abort();
+      const file = path.join(app, "public", name);
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+        return route.fulfill({ status: 404, body: "Missing asset" });
+      await route.fulfill({
+        path: file,
+        contentType: mime[path.extname(name)] ?? "application/octet-stream",
+        headers: {
+          "Content-Security-Policy":
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'",
+        },
+      });
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3000);
+    await page.goto("http://factory.test/", {
+      waitUntil: "domcontentloaded",
+    });
+    return { page, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

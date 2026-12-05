@@ -1,4 +1,5 @@
 import { demoEvents, demoStart } from "./demo.js";
+import { selectSpecReview } from "./spec-review.js";
 import { drawDesk } from "./floor.js";
 
 const $ = (id) => document.getElementById(id);
@@ -423,6 +424,10 @@ function render(event) {
   $("idea").textContent =
     state.idea || (state.run ? "Factory run" : "Waiting for a run");
   $("run-id").textContent = state.run + (state.failed ? " · Run failed" : "");
+  selectSpecReview(
+    source === "live" && !finished() ? state.run : undefined,
+    state.gates.get("spec-review")?.revision,
+  );
   metrics();
   desks();
   channel();

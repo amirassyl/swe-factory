@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { z } from "zod";
-import { openWorker } from "./worker.js";
+import { openAppPage } from "./app-page.js";
 import { validFile } from "./workspace.js";
 
 const step = z.discriminatedUnion("action", [
@@ -94,15 +94,6 @@ export function featureTests(app: string) {
   if (!files.length) throw Error("Missing feature tests");
   return files.flatMap((f) => suite.parse(readJson(path.join(dir, f))));
 }
-const mime: Record<string, string> = {
-  ".html": "text/html",
-  ".css": "text/css",
-  ".js": "text/javascript",
-  ".svg": "image/svg+xml",
-  ".json": "application/json",
-  ".webmanifest": "application/manifest+json",
-  ".txt": "text/plain",
-};
 // Serve only generated public assets inside a fresh browser context. The test
 // document never receives the holdout, filesystem handles or host credentials.
 export async function checkApp(
@@ -126,67 +117,10 @@ export async function checkApp(
     signal.throwIfAborted();
     for (const test of tests) {
       signal.throwIfAborted();
-      const context = await browser.newContext({
-        serviceWorkers: "block",
-        acceptDownloads: false,
-      });
-      const worker = fs.existsSync(path.join(app, "src/worker.js"))
-        ? openWorker(app, false)
-        : undefined;
+      let session: Awaited<ReturnType<typeof openAppPage>> | undefined;
       try {
-        await context.routeWebSocket("**/*", (socket) => socket.close());
-        await context.route("**/*", async (route) => {
-          const url = new URL(route.request().url());
-          if (url.origin !== "http://factory.test") return route.abort();
-          if (url.pathname.startsWith("/api/") && worker) {
-            try {
-              const request = route.request();
-              const result = await worker.fetch(
-                new Request(url, {
-                  method: request.method(),
-                  headers: request.headers(),
-                  body: request.postDataBuffer()?.toString(),
-                }),
-              );
-              const redirect = result.headers.get("location");
-              if (redirect && new URL(redirect, url).origin !== url.origin)
-                return route.abort();
-              return await route.fulfill({
-                status: result.status,
-                headers: Object.fromEntries(result.headers),
-                body: Buffer.from(await result.arrayBuffer()),
-              });
-            } catch {
-              return route.fulfill({
-                status: 502,
-                body: "Worker request failed",
-              });
-            }
-          }
-          let name: string;
-          try {
-            name = decodeURIComponent(url.pathname.slice(1)) || "index.html";
-          } catch {
-            return route.abort();
-          }
-          if (!validFile(name)) return route.abort();
-          const file = path.join(app, "public", name);
-          if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile())
-            return route.fulfill({ status: 404, body: "Missing asset" });
-          await route.fulfill({
-            path: file,
-            contentType: mime[path.extname(name)] ?? "application/octet-stream",
-            headers: {
-              "Content-Security-Policy":
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'",
-            },
-          });
-        });
-        const page = await context.newPage();
-        page.setDefaultTimeout(3000);
-        await page.goto("http://factory.test/", {
-          waitUntil: "domcontentloaded",
-        });
+        session = await openAppPage(browser, app);
+        const { page } = session;
         for (const s of test.steps) {
           if (s.action === "reload") {
             await page.reload({ waitUntil: "domcontentloaded" });
@@ -213,8 +147,15 @@ export async function checkApp(
           if (s.action === "press") await locator.press(s.key);
           if (s.action === "visible")
             await expect(locator).toBeVisible({ timeout: 3000 });
-          if (s.action === "text")
-            await expect(locator).toContainText(s.value, { timeout: 3000 });
+          if (s.action === "text") {
+            const isField = await locator.evaluate((element) =>
+              element.matches("input, textarea"),
+            );
+            if (isField)
+              await expect(locator).toHaveValue(s.value, { timeout: 3000 });
+            else
+              await expect(locator).toContainText(s.value, { timeout: 3000 });
+          }
           if (s.action === "count")
             await expect(locator).toHaveCount(s.value, { timeout: 3000 });
         }
@@ -230,11 +171,7 @@ export async function checkApp(
           detail: String(error).split("\n")[0].slice(0, 200),
         });
       } finally {
-        try {
-          await context.close();
-        } finally {
-          await worker?.close();
-        }
+        await session?.close();
       }
     }
   } finally {

@@ -1,0 +1,143 @@
+const byId = (id) => document.getElementById(id);
+let current;
+let refreshTimer;
+
+function setEditing(editing) {
+  byId("spec-actions").hidden = editing;
+  byId("spec-changes").hidden = !editing;
+  byId("spec-revise").setAttribute("aria-expanded", String(editing));
+}
+
+function showList(id, items) {
+  byId(id).replaceChildren(...items.map((value) => {
+    const item = document.createElement("li");
+    item.textContent = value;
+    return item;
+  }));
+}
+
+function showStatus(review, status) {
+  review.status = status;
+  byId("spec-draft").hidden = status !== "pending";
+  const messages = {
+    pending: "Architecture is waiting for your approval.",
+    revise: "Revision requested. The PM is updating the spec.",
+    approve: "Spec approved. Architecture can start.",
+  };
+  byId("spec-status").textContent = messages[status];
+}
+
+async function refresh(review) {
+  clearTimeout(refreshTimer);
+  const sequence = ++review.sequence;
+  try {
+    const response = await fetch(review.url, { cache: "no-store" });
+    if (!response.ok) throw Error();
+    const { review: draft } = await response.json();
+    if (review !== current || sequence !== review.sequence) return;
+    if (!draft) {
+      byId("spec-review").hidden = true;
+      review.status = "closed";
+      return;
+    }
+    if (draft.revision >= review.revision) {
+      if (draft.revision !== review.displayed) {
+        byId("spec-version").textContent = "Draft " + draft.revision;
+        showList("spec-behaviors", draft.behaviors);
+        showList("spec-assumptions", draft.assumptions);
+        byId("spec-no-assumptions").hidden = draft.assumptions.length > 0;
+        byId("spec-feedback").value = "";
+        byId("spec-feedback").setCustomValidity("");
+        byId("spec-error").textContent = "";
+        setEditing(false);
+        review.displayed = draft.revision;
+        review.revision = draft.revision;
+      }
+      if (review.status !== draft.status || byId("spec-review").hidden)
+        showStatus(review, draft.status);
+      byId("spec-review").hidden = false;
+    }
+  } catch {
+    if (review === current && sequence === review.sequence && !review.displayed) {
+      byId("spec-status").textContent = "Loading the spec review. Retrying…";
+      byId("spec-review").hidden = false;
+    }
+  }
+  if (review === current && sequence === review.sequence && review.status !== "approve")
+    refreshTimer = setTimeout(() => refresh(review), 2000);
+}
+
+// A gate event identifies the run and draft. The endpoint holds the current
+// decision, including one made in another tab or through the CLI.
+export function selectSpecReview(run, revision) {
+  if (!current && (!run || !revision)) return;
+  if (current?.run === run && revision <= current.revision) return;
+  clearTimeout(refreshTimer);
+  current = undefined;
+  byId("spec-review").hidden = true;
+  byId("spec-draft").hidden = true;
+  byId("spec-version").textContent = "";
+  byId("spec-error").textContent = "";
+  disableActions(false);
+  if (!run || !revision) return;
+  current = { run, revision, sequence: 0, url: "/api/runs/" + encodeURIComponent(run) + "/spec-review" };
+  refresh(current);
+}
+
+function disableActions(disabled) {
+  for (const button of byId("spec-draft").querySelectorAll("button"))
+    button.disabled = disabled;
+}
+
+async function decide(action, feedback) {
+  const review = current;
+  if (!review || review.sending || review.status !== "pending") return;
+  review.sending = true;
+  clearTimeout(refreshTimer);
+  review.sequence++;
+  disableActions(true);
+  byId("spec-error").textContent = "";
+  try {
+    const response = await fetch(review.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: review.displayed, action, feedback }),
+    });
+    if (current !== review) return;
+    if (!response.ok)
+      throw Error(response.status === 409
+        ? "This draft has changed. Check the latest review."
+        : "Could not save your decision. Try again.");
+    showStatus(review, action);
+  } catch (error) {
+    if (current === review)
+      byId("spec-error").textContent = error.message || "Could not save your decision.";
+  } finally {
+    if (current === review) {
+      review.sending = false;
+      disableActions(false);
+      refresh(review);
+    }
+  }
+}
+
+byId("spec-approve").onclick = () => decide("approve");
+byId("spec-revise").onclick = () => {
+  setEditing(true);
+  byId("spec-feedback").focus();
+};
+byId("spec-cancel").onclick = () => {
+  setEditing(false);
+  byId("spec-revise").focus();
+};
+byId("spec-feedback").oninput = (event) => event.target.setCustomValidity("");
+byId("spec-changes").onsubmit = (event) => {
+  event.preventDefault();
+  const field = byId("spec-feedback");
+  if (!field.value.trim()) {
+    field.setCustomValidity("Describe what should change.");
+    field.reportValidity();
+    return;
+  }
+  decide("revise", field.value.trim());
+};

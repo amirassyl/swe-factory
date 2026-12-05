@@ -9,6 +9,22 @@ import { z } from "zod";
 import type { Actor, Board, Task } from "./board.js";
 import { buildFile, validFile } from "./workspace.js";
 
+import { UxReview, readUxEvidence } from "./ux-review.js";
+import { uxStep } from "./ux-browser.js";
+
+function rendered({ png, tree }: { png: Buffer; tree: string }) {
+  return {
+    content: [
+      { type: "text" as const, text: tree },
+      {
+        type: "image" as const,
+        mimeType: "image/png",
+        data: png.toString("base64"),
+      },
+    ],
+  };
+}
+
 export type Assignment = {
   actor: Actor;
   task: Task;
@@ -17,13 +33,31 @@ export type Assignment = {
   cwd: string;
   dir: string;
   idea: string;
+  specRevision?: {
+    previousSpec: string;
+    behaviors: string[];
+    assumptions: string[];
+    feedback: string;
+  };
   budget?: number;
   signal: AbortSignal;
 };
 export function taskTools(a: Assignment) {
   const { task, board, actor, cwd, dir } = a;
   const made: Task[] = [];
-  const verdict = { blocked: "", screenshot: false, readCode: false };
+  const verdict = { blocked: "", readCode: false };
+  const uxReview =
+    task.kind === "ux"
+      ? new UxReview(
+          a.app,
+          dir,
+          a.signal,
+          task.deps.filter((id) => {
+            const dep = board.require(id);
+            return dep.status === "done" && Boolean(dep.uxEvidence);
+          }),
+        )
+      : undefined;
   const written = new Set<string>();
   const ok = (value: unknown) => ({
     content: [
@@ -36,7 +70,13 @@ export function taskTools(a: Assignment) {
   const allowedRead = (name: string) =>
     validFile(name) &&
     (buildFile(name) ||
-      ["SPEC.md", "DESIGN.md", "UI.md", "criteria.json"].includes(name));
+      [
+        "SPEC.md",
+        "DESIGN.md",
+        "UI.md",
+        "criteria.json",
+        "assumptions.json",
+      ].includes(name));
   const canCreate = ["architecture", "review", "ux"].includes(task.kind);
   const tools: SdkMcpToolDefinition<any>[] = [
     tool("board_list", "List tasks and dependencies", {}, async () =>
@@ -142,8 +182,11 @@ export function taskTools(a: Assignment) {
           )
             throw Error("Review bugs must reference existing app files");
           const feature = task.kind === "architecture";
+          const id =
+            (feature ? "feature" : "bug") + "-" + (board.tasks.size + 1);
           const next = board.create({
-            id: (feature ? "feature" : "bug") + "-" + (board.tasks.size + 1),
+            id,
+            ...(uxReview ? { uxEvidence: uxReview.attach(id) } : {}),
             title,
             role: "Engineer",
             kind: feature ? "feature" : "bug",
@@ -156,30 +199,75 @@ export function taskTools(a: Assignment) {
         },
       ),
     );
-  if (task.kind === "ux")
+  if (task.kind === "bug" && task.uxEvidence)
     tools.push(
       tool(
-        "view_app",
-        "View the rendered application screenshot",
+        "read_ux_evidence",
+        "Inspect this ticket's original screenshot and reproduction steps",
         {},
-        async () => {
-          const data = fs
-            .readFileSync(path.join(dir, "screen.png"))
-            .toString("base64");
-          verdict.screenshot = true;
-          return {
-            content: [
-              {
-                type: "image" as const,
-                mimeType: "image/png",
-                data,
-              },
-            ],
-          };
+        async () => rendered(readUxEvidence(dir, task.id)),
+      ),
+    );
+  if (uxReview)
+    tools.push(
+      tool(
+        "open_app",
+        "Start a fresh desktop or mobile journey and inspect its screenshot and accessible controls.",
+        { viewport: z.enum(["desktop", "mobile"]) },
+        async ({ viewport }) => rendered(await uxReview.open(viewport)),
+      ),
+      tool(
+        "view_app",
+        "Refresh the screenshot and accessible controls for the current page without restarting the journey.",
+        {},
+        async () => rendered(await uxReview.snapshot()),
+      ),
+      tool(
+        "app_action",
+        "Interact with the current page and inspect its updated screenshot and controls. Use CSS or Playwright role/text selectors.",
+        { step: uxStep },
+        async ({ step }) => rendered(await uxReview.act(step)),
+      ),
+      tool(
+        "record_journey",
+        "Record the primary journey and its observed outcome on the active viewport.",
+        { observation: z.string().trim().min(1).max(1200) },
+        async ({ observation }) => {
+          uxReview.observe(observation);
+          return ok("Journey recorded");
+        },
+      ),
+      tool(
+        "replay_fix",
+        "Start fresh at the original viewport and replay the actions for a repaired UX ticket. Inspect the result.",
+        { bugId: z.string() },
+        async ({ bugId }) => {
+          const frame = await uxReview.replay(bugId);
+          return rendered({
+            ...frame,
+            tree:
+              board.require(bugId).title + "\nCurrent result:\n" + frame.tree,
+          });
+        },
+      ),
+      tool(
+        "retry_replay",
+        "If the saved selector failed after a fix, manually repeat the original journey from a fresh page on the same viewport. Explain the substitution when verifying.",
+        { bugId: z.string() },
+        async ({ bugId }) => rendered(await uxReview.retryReplay(bugId)),
+      ),
+      tool(
+        "verify_fix",
+        "Confirm the active replay shows the expected repaired behavior. Describe what you observed.",
+        { bugId: z.string(), observation: z.string().trim().min(1).max(1200) },
+        async ({ bugId, observation }) => {
+          uxReview.verify(bugId, observation);
+          return ok("Fix verified");
         },
       ),
     );
   return {
+    uxReview,
     verdict,
     tools,
     made,

@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { ZodError } from "zod";
+import { decideReview, readReview, ReviewConflict } from "./spec-review.js";
 import { previews } from "./preview.js";
 
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}$/;
@@ -99,6 +101,35 @@ export function createDashboard(
         active = undefined;
       });
     res.status(202).json({ runId: run });
+  });
+  const reviewRoute = app.route("/api/runs/:id/spec-review");
+  reviewRoute.all((req, res, next) => {
+    const dir = path.join(root, req.params.id);
+    if (!safeId.test(req.params.id) ||
+        !fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory())
+      return res.sendStatus(404);
+    res.locals.runDir = dir;
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  reviewRoute.get((_req, res) => {
+    res.json({ review: readReview(res.locals.runDir) });
+  });
+  reviewRoute.post(express.json({ limit: "64kb" }), (req, res) => {
+    const origin = req.get("origin");
+    if (origin && origin !== "http://" + req.get("host"))
+      return res.sendStatus(403);
+    if (!req.is("application/json")) return res.sendStatus(415);
+    try {
+      decideReview(res.locals.runDir, req.body);
+      res.sendStatus(204);
+    } catch (error) {
+      if (error instanceof ReviewConflict)
+        return res.status(409).json({ error: error.message });
+      if (error instanceof ZodError)
+        return res.status(400).json({ error: "Choose a draft and a decision. For revisions, enter 1–8,000 characters of feedback." });
+      throw error;
+    }
   });
   app.get("/replay", (_req, res) => {
     const log = latestLog(root);

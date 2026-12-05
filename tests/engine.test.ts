@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { decideReview, readReview } from "../src/spec-review.js";
 import { runFactory } from "../src/engine.js";
 import { Board } from "../src/board.js";
 import { taskTools, type Assignment } from "../src/tools.js";
@@ -56,14 +57,15 @@ test("agents can only read project artifacts and write owned files", async () =>
   }
 });
 
-test("scheduler merges parallel work, repairs QA failures and rechecks the final revision", async () => {
+test("scheduler revises the spec before architecture, merges work, and rechecks repairs", async () => {
   const dir = temp();
   const events: FactoryEvent[] = [];
   let checks = 0,
     reviewCalls = 0,
     active = 0,
     peak = 0,
-    shipAttempts = 0;
+    shipAttempts = 0,
+    specAttempts = 0;
   const suites = [
     {
       criterion: "AC-1",
@@ -73,6 +75,7 @@ test("scheduler merges parallel work, repairs QA failures and rechecks the final
   ];
   const files: Record<string, string> = {
     "criteria.json": JSON.stringify([{ id: "AC-1", title: "Displays notes" }]),
+    "assumptions.json": '["Notes stay on one device."]',
     "holdout.json": JSON.stringify(suites),
     "public/index.html": "<main>Notes</main>",
     "public/style.css": "main{color:black}",
@@ -83,7 +86,20 @@ test("scheduler merges parallel work, repairs QA failures and rechecks the final
     const { tools, written, made } = taskTools(a);
     const call = (name: string, args: Record<string, unknown>) =>
       tools.find((t) => t.name === name)!.handler(args, {});
+    if (a.task.kind === "spec") {
+      specAttempts++;
+      if (specAttempts === 2) {
+        assert.equal(a.specRevision?.feedback, "Keep notes on one device.");
+        assert.match(a.specRevision?.previousSpec ?? "", /Sync notes/);
+      }
+    } else {
+      assert.equal(readReview(dir)?.status, "approve");
+    }
     if (a.task.kind === "architecture") {
+      assert.equal(
+        fs.readFileSync(path.join(a.cwd, "SPEC.md"), "utf8"),
+        "Keep notes on one device.",
+      );
       for (const [name, files] of [
         ["ui", ["public/index.html", "tests/ui.json"]],
         ["css", ["public/style.css", "tests/style.json"]],
@@ -100,6 +116,17 @@ test("scheduler merges parallel work, repairs QA failures and rechecks the final
     if (a.task.kind === "ship") shipAttempts++;
     for (const name of a.task.files) {
       if (a.task.kind === "bug" && name !== "public/index.html") continue;
+      if (a.task.kind === "spec" && name === "SPEC.md") {
+        await call("write_file", {
+          name,
+          content: specAttempts === 1 ? "Sync notes." : "Keep notes on one device.",
+        });
+        continue;
+      }
+      if (name === "assumptions.json" && specAttempts === 1) {
+        await call("write_file", { name, content: '["Notes sync across devices."]' });
+        continue;
+      }
       await call("write_file", {
         name,
         content:
@@ -112,7 +139,31 @@ test("scheduler merges parallel work, repairs QA failures and rechecks the final
   }
   try {
     const result = await runFactory(
-      { idea: "Notes", dir, run: "test-run", onEvent: (e) => events.push(e) },
+      {
+        idea: "Notes",
+        dir,
+        run: "test-run",
+        signal: AbortSignal.timeout(20000),
+        onEvent: (e) => {
+          events.push(e);
+          if (e.type !== "gate" || e.data.name !== "spec-review") return;
+          const draft = readReview(dir)!;
+          assert.equal(draft.status, "pending");
+          assert.equal(draft.request, "Notes");
+          assert.deepEqual(draft.behaviors, ["AC-1 · Displays notes"]);
+          const first = draft.revision === 1;
+          assert.deepEqual(draft.assumptions, [
+            first ? "Notes sync across devices." : "Notes stay on one device.",
+          ]);
+          assert(!events.some(
+            (event) => event.role === "Architect" && event.data.status === "claimed",
+          ));
+          const decision = first
+            ? { action: "revise", feedback: "Keep notes on one device." }
+            : { action: "approve" };
+          decideReview(dir, { revision: draft.revision, ...decision });
+        },
+      },
       {
         agent,
         check: async (_app, tests, _signal, screenshot) => {
@@ -130,6 +181,7 @@ test("scheduler merges parallel work, repairs QA failures and rechecks the final
       },
     );
     assert.equal(result.url, "/preview/test-run/");
+    assert.equal(specAttempts, 2);
     assert.equal(peak, 2);
     assert.equal(reviewCalls, 2);
     assert.equal(shipAttempts, 2);

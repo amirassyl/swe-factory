@@ -6,6 +6,40 @@ const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 const threadId = "test-thread";
 const turnId = "test-turn";
 let round = 0;
+let ux = false;
+function uxTurn(input) {
+  const action = (tool, args) => ({ tool, arguments: JSON.stringify(args) });
+  const stage = round++;
+  const viewport = stage < 3 ? "desktop" : "mobile";
+  if ([1, 2, 4, 5].includes(stage)) {
+    assert(
+      input.some(
+        (item) =>
+          item.type === "image" &&
+          item.url.startsWith("data:image/png;base64,"),
+      ),
+    );
+  }
+  if (stage === 0 || stage === 3)
+    return { actions: [action("open_app", { viewport })], done: true };
+  if (stage === 1 || stage === 4)
+    return {
+      actions: [
+        action("app_action", { step: { action: "click", selector: "button" } }),
+        action("channel_post", { text: "premature observation" }),
+      ],
+      done: true,
+    };
+  assert(JSON.stringify(input).includes("Submitted"));
+  return {
+    actions: [
+      action("record_journey", {
+        observation: "Clicked Send and observed Submitted.",
+      }),
+    ],
+    done: stage === 5,
+  };
+}
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
   const reply = (result) => send({ id: request.id, result });
@@ -29,6 +63,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       reply({ config: {} });
       break;
     case "thread/start":
+      ux = request.params.baseInstructions.includes("You are the Designer");
       assert.equal(request.params.ephemeral, true);
       assert.deepEqual(request.params.environments, []);
       assert.equal(request.params.approvalPolicy, "never");
@@ -47,10 +82,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     case "turn/start": {
       reply({ turn: { id: turnId, status: "inProgress" } });
       let answer;
-      if (request.params.outputSchema.properties.criteria) {
+      if (ux) {
+        answer = uxTurn(request.params.input);
+      } else if (request.params.outputSchema.properties.criteria) {
         answer = {
           stories: ["As a writer, I can save notes."],
           criteria: [{ id: "AC-1", title: "A saved note survives reload." }],
+          assumptions: ["Notes are private to this browser."],
           blocked: "",
         };
       } else if (++round === 1) {

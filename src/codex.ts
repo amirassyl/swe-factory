@@ -30,6 +30,7 @@ export async function codexTurn(
         criteria: z.array(
           z.strictObject({ id: z.string(), title: z.string() }),
         ),
+        assumptions: z.array(z.string()),
         blocked: z.string(),
       });
       let finalAnswer: string | undefined;
@@ -186,13 +187,20 @@ export async function codexTurn(
         textInput(
           prompt +
             (specTurn
-              ? "\nReturn user stories and numbered acceptance criteria as final JSON. The factory saves both artifacts. Leave blocked empty for supported requests."
+              ? "\nReturn user stories, numbered acceptance criteria, and product-changing assumptions as final JSON. The factory saves the artifacts. Leave blocked empty for supported requests."
               : "\nReturn actions to execute in order. Each arguments field is a JSON-encoded object. After reads, inspect the returned results before making further decisions. Set done only when your assignment is complete. Available actions: " +
                 JSON.stringify(manifest)),
         ),
       ];
+      const renderActions = [
+        "open_app",
+        "view_app",
+        "app_action",
+        "replay_fix",
+        "retry_replay",
+      ];
       for (let round = 1; ; round++) {
-        if (round > 24)
+        if (round > (a.task.kind === "ux" ? 49 : 24))
           throw Error("Codex role exceeded its action-round limit.");
         complete = false;
         turnId = undefined;
@@ -228,7 +236,8 @@ export async function codexTurn(
               Boolean(result.isError) ||
               [
                 "read_file",
-                "view_app",
+                ...renderActions,
+                "read_ux_evidence",
                 "list_files",
                 "channel_read",
                 "board_list",
@@ -243,6 +252,16 @@ export async function codexTurn(
                   url: "data:" + item.mimeType + ";base64," + item.data,
                 });
             }
+            // Review the actual render before choosing the next interaction
+            // or recording a verdict, even if the model batched more actions.
+            if (renderActions.includes(action.tool)) {
+              input.push(
+                textInput(
+                  "Inspect this render. Submit any further actions in the next round.",
+                ),
+              );
+              break;
+            }
           } catch (error) {
             needsFeedback = true;
             const code = (error as NodeJS.ErrnoException).code;
@@ -252,6 +271,7 @@ export async function codexTurn(
                 ? error.message.slice(0, 400)
                 : "Invalid action";
             input.push(textInput(action.tool + " failed: " + detail));
+            if (a.task.kind === "ux") break;
           }
         }
         if (batch.done && !needsFeedback) break;
@@ -289,12 +309,22 @@ export async function codexTurn(
           "",
           ...criteria.map((c) => "- **" + c.id + "** " + c.title),
           "",
+          "## Assumptions",
+          "",
+          ...(document.assumptions.length
+            ? document.assumptions.map((s) => "- " + s)
+            : ["None."]),
+          "",
         ].join("\n");
         const write = catalog.get("write_file");
         if (!write) throw Error("Missing PM artifact writer");
         for (const [name, content] of [
           ["SPEC.md", markdown],
           ["criteria.json", JSON.stringify(criteria, null, 2) + "\n"],
+          [
+            "assumptions.json",
+            JSON.stringify(document.assumptions, null, 2) + "\n",
+          ],
         ]) {
           a.signal.throwIfAborted();
           await write.tool.handler(write.schema.parse({ name, content }), {});

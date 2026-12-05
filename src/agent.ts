@@ -17,6 +17,7 @@ type RoleSession = ReturnType<typeof taskTools>;
 function assignmentBrief(a: Assignment) {
   return {
     idea: a.idea,
+    specRevision: a.specRevision,
     task: a.task,
     instructions: instructions[a.task.kind],
   };
@@ -55,8 +56,8 @@ function remainingActions(
     )
       actions.push("Assign public/index.html to a feature using board_create.");
   }
-  if (task.kind === "ux" && !session.verdict.screenshot)
-    actions.push("Use view_app to inspect the actual rendered UI.");
+  if (session.uxReview && !session.made.length)
+    actions.push(...session.uxReview.needs());
   if (task.kind === "review" && !session.verdict.readCode)
     actions.push(
       "Use read_file to inspect actual implementation code from the project.",
@@ -162,8 +163,9 @@ export async function runAgent(a: Assignment): Promise<AgentResult> {
         throw Error(a.actor.role + " blocked: " + verdict.blocked);
       if (a.task.kind === "review" && !verdict.readCode)
         throw Error("Reviewer did not inspect implementation");
-      if (a.task.kind === "ux" && !verdict.screenshot)
-        throw Error("Designer did not inspect rendered output");
+      const pending = made.length ? [] : session.uxReview?.needs();
+      if (pending?.length)
+        throw Error("Incomplete UX review: " + pending.join(" "));
       return { cost, created: made.length, written: [...written] };
     }
     if (agentProvider() === "codex") {
@@ -171,7 +173,12 @@ export async function runAgent(a: Assignment): Promise<AgentResult> {
       return result(null);
     }
     const stream = query({
-      prompt: JSON.stringify(assignmentBrief(a)),
+      prompt: JSON.stringify({
+        ...assignmentBrief(a),
+        ...(session.uxReview
+          ? { requiredActions: session.uxReview.needs() }
+          : {}),
+      }),
       options: {
         cwd: a.cwd,
         model: process.env.FACTORY_MODEL ?? "sonnet",
@@ -220,5 +227,6 @@ export async function runAgent(a: Assignment): Promise<AgentResult> {
     throw Error("Agent stopped without a result");
   } finally {
     a.signal.removeEventListener("abort", abort);
+    await session.uxReview?.close();
   }
 }

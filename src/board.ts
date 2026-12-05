@@ -13,10 +13,11 @@ export type Task = {
   status: Status;
   owner: string | null;
   artifacts: string[];
+  uxEvidence?: string;
 };
 export type Draft = Pick<
   Task,
-  "id" | "title" | "role" | "files" | "deps" | "kind"
+  "id" | "title" | "role" | "files" | "deps" | "kind" | "uxEvidence"
 >;
 export type Actor = { name: string; role: Role };
 export class Board {
