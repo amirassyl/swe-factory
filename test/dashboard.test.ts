@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { Duplex } from 'node:stream';
+import { createDashboard } from '../src/server.js';
+
+test('dashboard serves recorded runs, resumes SSE, and restricts preview files and run launches', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-dashboard-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const assets = path.join(dir, 'one/app/public');
+  fs.mkdirSync(assets, { recursive: true });
+  fs.writeFileSync(path.join(assets, 'index.html'), '<h1>Notes</h1>');
+  const log = path.join(dir, 'one/events.jsonl');
+  fs.writeFileSync(log, '{"n":1}\n{"n":2}\n{"partial"');
+  fs.symlinkSync(log, path.join(assets, 'leak'));
+  const done = Promise.withResolvers<void>();
+  t.after(() => done.resolve());
+  const app = createDashboard(dir, async ({ idea }) => {
+    assert.equal(idea, 'notes');
+    await done.promise;
+  });
+  const server = http.createServer(app);
+  // Exercise Node's HTTP parser and Express over an in-memory socket.
+  function request(route: string, body?: object, extraHeaders: Record<string,string> = {}) {
+    return new Promise<{ status: number; output: string }>((resolve, reject) => {
+      let output = '';
+      const socket = new Duplex({
+        read() {},
+        write(chunk, _, callback) {
+          output += chunk.toString();
+          callback();
+          if (output.includes('\r\n\r\n') && (route !== '/events' || output.includes('data:'))) {
+            setImmediate(() => {
+              socket.destroy();
+              resolve({ status: Number(output.split(' ')[1]), output });
+            });
+          }
+        },
+      });
+      socket.on('error', reject);
+      server.emit('connection', socket);
+      const data = body ? JSON.stringify(body) : '';
+      const headers = {
+        Host: '127.0.0.1', Connection: 'close', 'Content-Type': 'application/json',
+        'Content-Length': String(Buffer.byteLength(data)), ...extraHeaders,
+      };
+      socket.push([ (body ? 'POST ' : 'GET ') + route + ' HTTP/1.1',
+        ...Object.entries(headers).map(([key, value]) => key + ': ' + value), '', data
+      ].join('\r\n'));
+    });
+  }
+  const replay = await request('/replay');
+  assert.match(replay.output, /\[\{"n":1\},\{"n":2\}\]/);
+  const stream = await request('/events', undefined, { 'Last-Event-ID': 'one/1' });
+  assert.match(stream.output, /id: one\/2\ndata: \{"n":2\}/);
+  assert.doesNotMatch(stream.output, /one\/1/);
+  const page = await request('/preview/one/');
+  assert.match(page.output, /sandbox allow-scripts/);
+  assert.match(page.output, /<h1>Notes<\/h1>/);
+  assert.equal((await request('/preview/one/leak')).status, 404);
+  const start = (idea: unknown, origin = 'http://127.0.0.1') => request('/run', { idea }, { Origin: origin });
+  assert.equal((await start('notes', 'https://foreign.example')).status, 403);
+  assert.equal((await start('  ')).status, 400);
+  assert.equal((await start('  notes  ')).status, 202);
+  assert.equal((await start('notes')).status, 409);
+});
