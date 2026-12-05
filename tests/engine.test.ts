@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { runFactory } from "../src/engine.js";
+import { Board } from "../src/board.js";
+import { taskTools, type Assignment } from "../src/tools.js";
+import { buildFile } from "../src/workspace.js";
+import type { FactoryEvent } from "../src/events.js";
+
+const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), "swe-factory-test-"));
+test("agents can only read project artifacts and write owned files", async () => {
+  const dir = temp();
+  try {
+    const board = new Board(dir, () => {});
+    const task = board.create({
+      id: "f",
+      title: "Example",
+      role: "Engineer",
+      kind: "feature",
+      files: ["public/main.js"],
+      deps: [],
+    });
+    const { tools } = taskTools({
+      actor: { name: "eng-1", role: "Engineer" },
+      task,
+      board,
+      app: dir,
+      cwd: dir,
+      dir,
+      idea: "test",
+      budget: 1,
+      signal: new AbortController().signal,
+    });
+    const call = (name: string, args: Record<string, unknown>) =>
+      tools.find((t) => t.name === name)!.handler(args, {});
+    assert(!tools.some((t) => t.name === "board_create"));
+    for (const name of [
+      "../outside",
+      "holdout.json",
+      ".git/config",
+      "package.json",
+    ])
+      await assert.rejects(() => call("read_file", { name }));
+    for (const name of ["public/../SPEC.md", "tests/no.json", "holdout.json"])
+      await assert.rejects(() => call("write_file", { name, content: "bad" }));
+    assert.equal(buildFile("src/worker.js"), true);
+    await call("write_file", { name: "public/main.js", content: "ok" });
+    assert.equal(
+      fs.readFileSync(path.join(dir, "public/main.js"), "utf8"),
+      "ok",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scheduler merges parallel work, repairs QA failures and rechecks the final revision", async () => {
+  const dir = temp();
+  const events: FactoryEvent[] = [];
+  let checks = 0,
+    reviewCalls = 0,
+    active = 0,
+    peak = 0,
+    shipAttempts = 0;
+  const suites = [
+    {
+      criterion: "AC-1",
+      title: "Shows the notes",
+      steps: [{ action: "text", selector: "main", value: "Notes" }],
+    },
+  ];
+  const files: Record<string, string> = {
+    "criteria.json": JSON.stringify([{ id: "AC-1", title: "Displays notes" }]),
+    "holdout.json": JSON.stringify(suites),
+    "public/index.html": "<main>Notes</main>",
+    "public/style.css": "main{color:black}",
+    "tests/ui.json": JSON.stringify(suites),
+    "tests/style.json": JSON.stringify(suites),
+  };
+  async function agent(a: Assignment) {
+    const { tools, written, made } = taskTools(a);
+    const call = (name: string, args: Record<string, unknown>) =>
+      tools.find((t) => t.name === name)!.handler(args, {});
+    if (a.task.kind === "architecture") {
+      for (const [name, files] of [
+        ["ui", ["public/index.html", "tests/ui.json"]],
+        ["css", ["public/style.css", "tests/style.json"]],
+      ])
+        await call("board_create", { title: "Implement " + name, files });
+    }
+    if (a.task.kind === "feature") {
+      active++;
+      peak = Math.max(active, peak);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active--;
+    }
+    if (a.task.kind === "review") reviewCalls++;
+    if (a.task.kind === "ship") shipAttempts++;
+    for (const name of a.task.files) {
+      if (a.task.kind === "bug" && name !== "public/index.html") continue;
+      await call("write_file", {
+        name,
+        content:
+          a.task.kind === "bug"
+            ? files[name] + "\n<!-- fix " + a.task.id + " -->"
+            : files[name] ?? a.task.title,
+      });
+    }
+    return { written: [...written], created: made.length, cost: 0.01 };
+  }
+  try {
+    const result = await runFactory(
+      { idea: "Notes", dir, run: "test-run", onEvent: (e) => events.push(e) },
+      {
+        agent,
+        check: async (_app, tests, _signal, screenshot) => {
+          if (screenshot) checks++;
+          return tests.map((t) => ({
+            id: t.criterion,
+            title: t.title,
+            passed: !(
+              screenshot &&
+              (checks === 1 || (shipAttempts === 1 && checks === 3))
+            ),
+          }));
+        },
+        release: async () => ({ url: "/preview/test-run/", pr: undefined }),
+      },
+    );
+    assert.equal(result.url, "/preview/test-run/");
+    assert.equal(peak, 2);
+    assert.equal(reviewCalls, 2);
+    assert.equal(shipAttempts, 2);
+    const board = JSON.parse(
+      fs.readFileSync(path.join(dir, "board.json"), "utf8"),
+    );
+    assert.equal(board.filter((t) => t.kind === "bug").length, 2);
+    assert(board.every((t) => t.status === "done"));
+    assert.equal(events.filter((e) => e.type === "ship").length, 1);
+    assert(events.some((e) => e.type === "gate" && e.data.passed === 0));
+    assert(!fs.existsSync(path.join(dir, "app", "holdout.json")));
+    await assert.rejects(
+      () => runFactory({ idea: "again", dir, run: "test-run" }),
+      /EEXIST/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,324 @@
+import fs from "node:fs";
+import path from "node:path";
+import { Board, type Actor, type Task } from "./board.js";
+import { makeEmitter, type FactoryEvent } from "./events.js";
+import { initApp, git, buildFile } from "./workspace.js";
+import { team } from "./roles.js";
+import { runAgent } from "./agent.js";
+import {
+  checkApp,
+  suite,
+  criteriaSchema,
+  featureTests,
+  readJson,
+  validateHoldout,
+  type Finding,
+} from "./gates.js";
+import { release } from "./release.js";
+
+export interface RunOptions {
+  idea: string;
+  run: string;
+  dir: string;
+  onEvent?: (event: FactoryEvent) => void;
+  deploy?: boolean;
+  github?: boolean;
+  signal?: AbortSignal;
+  maxCost?: number;
+  maxMinutes?: number;
+}
+export function seedBoard(board: Board) {
+  function add(
+    id: string,
+    title: string,
+    role: Task["role"],
+    deps: string[],
+    files: string[] = [],
+  ) {
+    board.create({ id, title, role, deps, files, kind: id });
+  }
+  add(
+    "spec",
+    "Define the acceptance criteria",
+    "PM",
+    [],
+    ["SPEC.md", "criteria.json"],
+  );
+  add(
+    "architecture",
+    "Define interfaces and split the implementation",
+    "Architect",
+    ["spec"],
+    ["DESIGN.md"],
+  );
+  add("design", "Design the interface", "Designer", ["spec"], ["UI.md"]);
+  add(
+    "holdout",
+    "Write independent acceptance scenarios",
+    "QA",
+    ["architecture"],
+    ["holdout.json"],
+  );
+  add("qa", "Verify the merged application", "QA", [
+    "architecture",
+    "design",
+    "holdout",
+  ]);
+  add("ux", "Review the rendered interface", "Designer", ["qa"]);
+  add("review", "Review correctness and security", "Reviewer", ["qa"]);
+  add("ship", "Release the verified application", "Release", ["ux", "review"]);
+}
+type Runtime = {
+  agent: typeof runAgent;
+  check: typeof checkApp;
+  release: typeof release;
+};
+const runtime: Runtime = { agent: runAgent, check: checkApp, release };
+
+export async function runFactory(
+  options: RunOptions,
+  services: Runtime = runtime,
+) {
+  const { idea, run, dir } = options;
+  if (
+    !idea.trim() ||
+    idea.length > 8000 ||
+    !/^[a-zA-Z0-9][\w-]{0,119}$/.test(run)
+  )
+    throw Error("Invalid idea or run ID");
+  const maxCost = options.maxCost ?? 12;
+  const maxMinutes = options.maxMinutes ?? 35;
+  if (
+    !Number.isFinite(maxCost) ||
+    maxCost <= 0 ||
+    !Number.isFinite(maxMinutes) ||
+    maxMinutes <= 0 ||
+    maxMinutes > 1440
+  )
+    throw Error("Invalid run caps");
+  fs.mkdirSync(dir, { recursive: true });
+  // Exclusive marker prevents two simultaneous callers from reusing an ID.
+  fs.writeFileSync(
+    path.join(dir, "run.json"),
+    JSON.stringify({ idea, run, maxCost, maxMinutes }),
+    { flag: "wx" },
+  );
+  const emit = makeEmitter(dir, run, options.onEvent);
+  const board = new Board(dir, emit);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(Math.ceil(maxMinutes * 60000)),
+    ...(options.signal ? [options.signal] : []),
+  ]);
+  let cost = 0,
+    reserved = 0,
+    url = "";
+  const active = new Map<string, Promise<void>>();
+  let failure: unknown;
+  const retries = new Map<string, number>();
+  emit("factory", "Factory", "msg", { text: idea, idea });
+  const app = initApp(dir, run);
+  seedBoard(board);
+  function retry(task: Task) {
+    const count = (retries.get(task.id) ?? 0) + 1;
+    if (count > 3) throw Error("Repair limit reached for " + task.id);
+    retries.set(task.id, count);
+    task.owner = null;
+    board.status(task, "todo");
+  }
+  function report(actor: Actor, name: string, results: Finding[]) {
+    emit(actor.name, actor.role, "gate", {
+      name,
+      passed: results.filter((r) => r.passed).length,
+      total: results.length,
+    });
+  }
+  async function verify(actor: Actor, task: Task) {
+    const unit = await services.check(app, featureTests(app), signal);
+    const holdout = await services.check(
+      app,
+      validateHoldout(app, dir),
+      signal,
+      path.join(dir, "screen.png"),
+    );
+    report(actor, "tests", unit);
+    report(actor, "holdout", holdout);
+    const failed = [...unit, ...holdout].filter((r) => !r.passed);
+    if (!failed.length) return holdout;
+    const files = fs
+      .readdirSync(app, { recursive: true, encoding: "utf8" })
+      .filter(buildFile);
+    const qa = { name: "qa", role: "QA" as const };
+    for (const id of new Set(failed.map((r) => r.id))) {
+      const finding = failed.find((r) => r.id === id)!;
+      const title = "Fix " + id + ": " + finding.title;
+      const bug = board.create({
+        id: "bug-" + (board.tasks.size + 1),
+        title,
+        role: "Engineer",
+        kind: "bug",
+        files,
+        deps: [],
+      });
+      board.depend(task, bug);
+      board.post(qa, "@eng-1 @eng-2 " + title);
+    }
+    retry(task);
+    return null;
+  }
+  async function perform(actor: Actor, task: Task, budget: number) {
+    // Each writing role gets an immutable base and a separate index. Git
+    // commits and merges below are synchronous, serializing the merge queue.
+    const base = git(app, "rev-parse", "HEAD");
+    let cwd = app;
+    const branch = "task-" + task.id;
+    const worktree = task.files.some((f) => f !== "holdout.json");
+    if (worktree) {
+      cwd = path.join(dir, "worktrees", task.id);
+      fs.mkdirSync(path.dirname(cwd), { recursive: true });
+      git(app, "worktree", "add", "-b", branch, cwd, "HEAD");
+    }
+    try {
+      if (task.kind === "qa" && !(await verify(actor, task))) return;
+      const outcome = await services.agent({
+        actor,
+        task,
+        board,
+        app,
+        cwd,
+        dir,
+        idea,
+        budget,
+        signal,
+      });
+      cost += outcome.cost;
+      signal.throwIfAborted();
+      if (cost > maxCost) throw Error("Cost cap reached");
+      const required = task.kind === "bug" ? [] : task.files;
+      if (required.some((f) => !outcome.written.includes(f)))
+        throw Error("Missing assigned artifacts for " + task.id);
+      if (task.kind === "bug" && !outcome.written.length)
+        throw Error("Repair produced no changes");
+      if (
+        task.kind === "architecture" &&
+        (outcome.created < 2 ||
+          ![...board.tasks.values()].some((t) =>
+            t.files.includes("public/index.html"),
+          ))
+      )
+        throw Error(
+          "Architecture must assign at least two features and an entry point",
+        );
+      if (task.kind === "spec")
+        criteriaSchema.parse(readJson(path.join(cwd, "criteria.json")));
+      if (task.kind === "holdout") validateHoldout(app, dir);
+      if (task.kind === "feature" || task.kind === "bug") {
+        for (const name of outcome.written.filter((n) =>
+          n.startsWith("tests/"),
+        )) {
+          suite.parse(readJson(path.join(cwd, name)));
+        }
+      }
+      if ((task.kind === "review" || task.kind === "ux") && outcome.created) {
+        retry(task);
+        return;
+      }
+      if (
+        ["qa", "review", "ux"].includes(task.kind) &&
+        base !== git(app, "rev-parse", "HEAD")
+      ) {
+        task.owner = null;
+        board.status(task, "todo");
+        return;
+      }
+      if (task.kind === "ship") {
+        const results = await verify(actor, task);
+        if (!results) return;
+        const shipped = await services.release(
+          app,
+          run,
+          !!options.deploy,
+          !!options.github,
+          signal,
+        );
+        url = shipped.url;
+        const criteria = criteriaSchema
+          .parse(readJson(path.join(app, "criteria.json")))
+          .map((c) => ({
+            ...c,
+            test: results
+              .filter((r) => r.id === c.id)
+              .map((r) => r.title)
+              .join(", "),
+            passed: results.filter((r) => r.id === c.id).every((r) => r.passed),
+          }));
+        emit(actor.name, actor.role, "ship", { ...shipped, criteria });
+      }
+      board.status(task, "review");
+      if (worktree) {
+        git(cwd, "add", "--", ...outcome.written);
+        if (!git(cwd, "diff", "--cached", "--stat").trim())
+          throw Error("No file changes for " + task.id);
+        git(cwd, "commit", "-m", task.title);
+        git(cwd, "rebase", "main");
+        git(app, "merge", "--ff-only", branch);
+        if (task.kind === "bug") {
+          for (const gate of ["qa", "ux", "review"]) {
+            const check = board.require(gate);
+            if (check.status === "done") {
+              check.owner = null;
+              board.status(check, "todo");
+            }
+          }
+        }
+      }
+      task.artifacts = outcome.written;
+      board.status(task, "done");
+    } finally {
+      if (worktree) git(app, "worktree", "remove", "--force", cwd);
+    }
+  }
+  try {
+    while (board.require("ship").status !== "done") {
+      signal.throwIfAborted();
+      if (failure) throw failure;
+      for (const actor of team) {
+        if (active.has(actor.name)) continue;
+        const remaining = maxCost - cost - reserved;
+        if (remaining < 0.01) break;
+        const task = board.claim(actor);
+        if (!task) continue;
+        const budget = Math.min(3, remaining / (active.size === 0 ? 2 : 1));
+        reserved += budget;
+        const job = perform(actor, task, budget)
+          .catch((error) => {
+            board.status(task, "blocked");
+            if (!failure) failure = error;
+            controller.abort(error);
+          })
+          .finally(() => {
+            reserved -= budget;
+            active.delete(actor.name);
+          });
+        active.set(actor.name, job);
+      }
+      if (!active.size)
+        throw Error(
+          cost + 0.01 >= maxCost
+            ? "Cost cap reached"
+            : "No eligible task; board is blocked",
+        );
+      await Promise.race(active.values());
+    }
+    return { url, cost };
+  } catch (error) {
+    controller.abort(error);
+    await Promise.allSettled(active.values());
+    emit("factory", "Factory", "msg", {
+      text: String(failure ?? error),
+      status: "failed",
+    });
+    throw failure ?? error;
+  }
+}
