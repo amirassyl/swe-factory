@@ -84,6 +84,37 @@ export async function openAppPage(
         },
       });
     });
+    const storageWrites: string[] = [];
+    await context.exposeBinding("__factoryStorageWrite", (_source, operation: string) => {
+      storageWrites.push(operation);
+    });
+    await context.addInitScript(() => {
+      // DOMStorage protocol events cover property assignments as well as setItem.
+      // Observe the remaining common browser persistence APIs before page scripts run.
+      const observed: Array<[object | undefined, string[]]> = [
+        [globalThis.IDBObjectStore?.prototype, ["add", "put", "delete", "clear"]],
+        [globalThis.Cache?.prototype, ["add", "addAll", "put", "delete"]],
+        [globalThis.CookieStore?.prototype, ["set", "delete"]],
+      ];
+      for (const [prototype, methods] of observed) {
+        if (!prototype) continue;
+        for (const name of methods) {
+          const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+          if (typeof descriptor?.value !== "function") continue;
+          Object.defineProperty(prototype, name, { ...descriptor, value(...args: unknown[]) {
+            (window as any).__factoryStorageWrite(prototype.constructor.name + "." + name);
+            return Reflect.apply(descriptor.value, this, args);
+          } });
+        }
+      }
+      const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+      if (cookie?.set) Object.defineProperty(Document.prototype, "cookie", {
+        ...cookie, set(value) {
+          (window as any).__factoryStorageWrite("document.cookie");
+          cookie.set!.call(this, value);
+        },
+      });
+    });
     const networkAttempts: string[] = [];
     // CSP can reject a request before Chromium emits a network event.
     await context.exposeBinding("__factoryBlockedRequest", (_source, url: string) => {
@@ -97,6 +128,12 @@ export async function openAppPage(
     });
     const page = await context.newPage();
     const protocol = await context.newCDPSession(page);
+    for (const event of ["domStorageItemAdded", "domStorageItemUpdated", "domStorageItemRemoved", "domStorageItemsCleared"] as const) {
+      protocol.on(`DOMStorage.${event}`, ({ storageId }) => {
+        storageWrites.push((storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "." + event);
+      });
+    }
+    await protocol.send("DOMStorage.enable");
     // Ignore the navigation used by the harness to deliver the entry document.
     let awaitingEntry = true;
     protocol.on("Network.requestWillBeSent", ({ type, request }) => {
@@ -119,7 +156,7 @@ export async function openAppPage(
     });
     if (!response?.ok())
       throw Error("App entry failed to load: " + (response ? "HTTP " + response.status() : "no response"));
-    return { page, close, networkAttempts, documentCount: () => documents };
+    return { page, close, networkAttempts, storageWrites, documentCount: () => documents };
   } catch (error) {
     await close();
     throw error;

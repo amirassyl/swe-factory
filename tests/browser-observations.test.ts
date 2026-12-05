@@ -40,3 +40,18 @@ test("noNetwork records startup and click requests, including blocked fetches", 
     assert.match(broken.detail ?? "", /startup|blocked\.invalid/);
   }
 });
+
+test("noStorageWrites distinguishes memory updates from transient browser writes", async () => {
+  const steps = [{ action: "click", selector: "button" }, { action: "noStorageWrites" }];
+  const good = await runFixture('<button onclick="this.textContent=1">Add</button>', steps);
+  assert.equal(good.passed, true, good.detail);
+  for (const [handler, storage] of [
+    ["localStorage.setItem('count','1');localStorage.removeItem('count')", "localStorage"],
+    ["sessionStorage.count=1;delete sessionStorage.count", "sessionStorage"],
+    ["document.cookie='count=1';document.cookie='count=;max-age=0'", "document.cookie"],
+  ]) {
+    const broken = await runFixture(`<button onclick="${handler}">Add</button>`, steps);
+    assert.equal(broken.failedStep?.action.action, "noStorageWrites", storage);
+    assert.ok(broken.detail?.includes(storage));
+  }
+});

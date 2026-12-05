@@ -24,6 +24,7 @@ const stepSchema = z.discriminatedUnion("action", [
     selector: z.string(),
     key: z.string(),
   }),
+  z.object({ action: z.literal("noStorageWrites") }),
   z.object({ action: z.literal("noNetwork") }),
   z.object({ action: z.literal("sameDocument") }),
   z.object({ action: z.literal("reload") }),
@@ -40,7 +41,7 @@ const stepSchema = z.discriminatedUnion("action", [
   }),
 ]);
 function isAssertion(step: z.infer<typeof stepSchema>) {
-  return ["text", "visible", "count", "unit", "sameDocument", "noNetwork"].includes(step.action);
+  return ["text", "visible", "count", "unit", "sameDocument", "noNetwork", "noStorageWrites"].includes(step.action);
 }
 export const scenario = z
   .object({
@@ -200,6 +201,11 @@ export async function checkApp(
               },
             );
             expect(result).toEqual(s.expected);
+            continue;
+          }
+          if (s.action === "noStorageWrites") {
+            await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+            expect(session.storageWrites, "browser storage writes since startup").toEqual([]);
             continue;
           }
           if (s.action === "noNetwork") {
