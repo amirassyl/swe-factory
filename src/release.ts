@@ -13,7 +13,7 @@ export async function release(
 ) {
   configureWorker(app);
   git(app, "add", "wrangler.json");
-  if (git(app, "status", "--porcelain").trim())
+  if (git(app, "diff", "--cached", "--name-only").trim())
     git(app, "commit", "-m", "Configure Worker API and static assets");
   let url = "/preview/" + encodeURIComponent(run) + "/";
   let pr: string | undefined;

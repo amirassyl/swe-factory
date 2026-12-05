@@ -137,8 +137,6 @@ export async function checkApp(
         await context.routeWebSocket("**/*", (socket) => socket.close());
         await context.route("**/*", async (route) => {
           const url = new URL(route.request().url());
-          const name =
-            decodeURIComponent(url.pathname.slice(1)) || "index.html";
           if (url.origin !== "http://factory.test") return route.abort();
           if (url.pathname.startsWith("/api/") && worker) {
             try {
@@ -150,6 +148,9 @@ export async function checkApp(
                   body: request.postDataBuffer()?.toString(),
                 }),
               );
+              const redirect = result.headers.get("location");
+              if (redirect && new URL(redirect, url).origin !== url.origin)
+                return route.abort();
               return await route.fulfill({
                 status: result.status,
                 headers: Object.fromEntries(result.headers),
@@ -161,6 +162,12 @@ export async function checkApp(
                 body: "Worker request failed",
               });
             }
+          }
+          let name: string;
+          try {
+            name = decodeURIComponent(url.pathname.slice(1)) || "index.html";
+          } catch {
+            return route.abort();
           }
           if (!validFile(name)) return route.abort();
           const file = path.join(app, "public", name);

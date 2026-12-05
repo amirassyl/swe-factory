@@ -101,6 +101,7 @@ export function configureWorker(app: string) {
   const config = JSON.parse(fs.readFileSync(file, "utf8"));
   config.main = "src/worker.js";
   config.no_bundle = true;
+  config.find_additional_modules = false;
   config.assets.run_worker_first = ["/api/*"];
   config.kv_namespaces = [{ binding: "DATA" }];
   fs.writeFileSync(file, JSON.stringify(config, null, 2));
