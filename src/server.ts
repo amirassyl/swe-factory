@@ -71,6 +71,10 @@ export function createDashboard(
     const idea = req.body?.idea;
     if (typeof idea !== "string" || !idea.trim())
       return res.status(400).json({ error: "Enter an idea." });
+    if (idea.trim().length > 8000)
+      return res
+        .status(400)
+        .json({ error: "Keep the idea under 8,001 characters." });
     if (active)
       return res
         .status(409)
