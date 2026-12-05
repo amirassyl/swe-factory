@@ -34,7 +34,12 @@ export async function codexTurn(
       });
       let finalAnswer: string | undefined;
       let calls = 0;
-      const seen = new Set<string>();
+      const actionBatch = z.strictObject({
+        actions: z.array(
+          z.strictObject({ tool: z.string(), arguments: z.string() }),
+        ),
+        done: z.boolean(),
+      });
       const catalog = new Map(
         tools.map((t) => [
           t.name,
@@ -51,75 +56,14 @@ export async function codexTurn(
         )
           throw Error("Codex requires a ChatGPT login for factory runs.");
         if (message.id !== undefined && message.method) {
-          if (
-            message.method !== "item/tool/call" ||
-            !running ||
-            p.threadId !== threadId ||
-            !p.turnId ||
-            (turnId && p.turnId !== turnId) ||
-            p.namespace != null
-          ) {
-            rpc.send({
-              id: message.id,
-              error: { code: -32601, message: "Unavailable in a factory role" },
-            });
-            throw Error("Codex requested an unavailable action.");
-          }
-          if (typeof p.callId !== "string" || seen.has(p.callId))
-            throw Error("Invalid duplicate Codex tool call");
-          turnId = p.turnId;
-          seen.add(p.callId);
-          if (++calls > 48)
-            throw Error("Codex role exceeded its 48 tool-call allowance.");
-          const entry = catalog.get(p.tool);
-          if (!entry) throw Error("Codex requested an unassigned tool.");
-          const input = entry.schema.safeParse(p.arguments);
-          a.board.emit(a.actor.name, a.actor.role, "tool", {
-            name: p.tool,
-            ...(input.success ? {} : { detail: "Invalid arguments" }),
+          rpc.send({
+            id: message.id,
+            error: {
+              code: -32601,
+              message: "Factory roles return structured actions.",
+            },
           });
-          try {
-            if (!input.success)
-              throw Error(
-                "Invalid tool arguments: " +
-                  input.error.issues
-                    .map((i) => i.path.join(".") + " " + i.code)
-                    .join(", "),
-              );
-            a.signal.throwIfAborted();
-            const output = await entry.tool.handler(input.data, {});
-            const contentItems = output.content.map((item) => {
-              if (item.type === "text")
-                return { type: "inputText", text: item.text };
-              if (item.type === "image")
-                return {
-                  type: "inputImage",
-                  imageUrl: "data:" + item.mimeType + ";base64," + item.data,
-                };
-              throw Error("Unsupported role tool content");
-            });
-            rpc.send({
-              id: message.id,
-              result: { success: !output.isError, contentItems },
-            });
-          } catch (error) {
-            // OS errors include absolute paths. The model only needs to know
-            // whether an artifact exists; keep host directory names private.
-            const code = (error as NodeJS.ErrnoException)?.code;
-            const text = code
-              ? "File operation failed (" + code + ")"
-              : error instanceof Error
-                ? error.message.slice(0, 500)
-                : "Tool failed";
-            rpc.send({
-              id: message.id,
-              result: {
-                success: false,
-                contentItems: [{ type: "inputText", text }],
-              },
-            });
-          }
-          return;
+          throw Error("Codex requested an unavailable host action.");
         }
         if (!running || p.threadId !== threadId) return;
         if (
@@ -138,7 +82,6 @@ export async function codexTurn(
         )
           throw Error("Codex attempted a tool outside this assignment.");
         if (
-          specTurn &&
           message.method === "item/completed" &&
           p.item?.type === "agentMessage" &&
           p.item.phase !== "commentary"
@@ -198,14 +141,10 @@ export async function codexTurn(
         sandbox: "read-only",
         approvalPolicy: "never",
         config: { mcp_servers: servers },
-        baseInstructions: system,
-        dynamicTools: [...catalog.values()].map(({ tool, schema }) => ({
-          type: "function",
-          name: tool.name,
-          description: tool.description,
-          inputSchema: z.toJSONSchema(schema),
-          deferLoading: false,
-        })),
+        baseInstructions:
+          system +
+          " The factory executes requested actions from your final JSON response. Respond directly using the supplied JSON schema. The host has no execution tools.",
+        dynamicTools: [],
       });
       if (
         started?.modelProvider !== "openai" ||
@@ -230,25 +169,98 @@ export async function codexTurn(
       )
         throw Error("Codex role has access to an external MCP server.");
       running = true;
-      const turn = await request("turn/start", {
-        threadId,
-        environments: [],
-        ...(specTurn ? { outputSchema: z.toJSONSchema(specification) } : {}),
-        input: [
-          {
-            type: "text",
-            text: specTurn
-              ? prompt +
-                "\nReturn the user stories and numbered acceptance criteria as the final JSON response. The factory saves both artifacts. Leave blocked empty unless the request cannot be implemented."
-              : prompt,
-            text_elements: [],
-          },
-        ],
+      type RoleInput =
+        | { type: "text"; text: string; text_elements: [] }
+        | { type: "image"; url: string };
+      const textInput = (text: string): RoleInput => ({
+        type: "text",
+        text,
+        text_elements: [],
       });
-      if (!turn.turn?.id || (turnId && turn.turn.id !== turnId))
-        throw Error("Invalid Codex turn");
-      turnId = turn.turn.id;
-      while (!complete) await handle(await rpc.read());
+      const manifest = [...catalog.values()].map(({ tool, schema }) => ({
+        name: tool.name,
+        description: tool.description,
+        arguments: z.toJSONSchema(schema),
+      }));
+      let input: RoleInput[] = [
+        textInput(
+          prompt +
+            (specTurn
+              ? "\nReturn user stories and numbered acceptance criteria as final JSON. The factory saves both artifacts. Leave blocked empty for supported requests."
+              : "\nReturn actions to execute in order. Each arguments field is a JSON-encoded object. After reads, inspect the returned results before making further decisions. Set done only when your assignment is complete. Available actions: " +
+                JSON.stringify(manifest)),
+        ),
+      ];
+      for (let round = 1; ; round++) {
+        if (round > 24)
+          throw Error("Codex role exceeded its action-round limit.");
+        complete = false;
+        turnId = undefined;
+        finalAnswer = undefined;
+        const turn = await request("turn/start", {
+          threadId,
+          environments: [],
+          outputSchema: z.toJSONSchema(specTurn ? specification : actionBatch),
+          input,
+        });
+        if (!turn.turn?.id || (turnId && turn.turn.id !== turnId))
+          throw Error("Invalid Codex turn");
+        turnId = turn.turn.id;
+        while (!complete) await handle(await rpc.read());
+        if (specTurn) break;
+        if (!finalAnswer) throw Error("Codex returned no structured actions.");
+        const batch = actionBatch.parse(JSON.parse(finalAnswer));
+        input = [];
+        let needsFeedback = false;
+        for (const action of batch.actions) {
+          if (++calls > 48)
+            throw Error("Codex role exceeded its 48 action allowance.");
+          a.signal.throwIfAborted();
+          const entry = catalog.get(action.tool);
+          if (!entry) throw Error("Codex requested an unassigned action.");
+          a.board.emit(a.actor.name, a.actor.role, "tool", {
+            name: action.tool,
+          });
+          try {
+            const args = entry.schema.parse(JSON.parse(action.arguments));
+            const result = await entry.tool.handler(args, {});
+            needsFeedback ||=
+              Boolean(result.isError) ||
+              [
+                "read_file",
+                "view_app",
+                "list_files",
+                "channel_read",
+                "board_list",
+                "board_claim",
+              ].includes(action.tool);
+            for (const item of result.content) {
+              if (item.type === "text")
+                input.push(textInput(action.tool + ": " + item.text));
+              else if (item.type === "image")
+                input.push({
+                  type: "image",
+                  url: "data:" + item.mimeType + ";base64," + item.data,
+                });
+            }
+          } catch (error) {
+            needsFeedback = true;
+            const code = (error as NodeJS.ErrnoException).code;
+            const detail = code
+              ? "File operation failed (" + code + ")"
+              : error instanceof Error
+                ? error.message.slice(0, 400)
+                : "Invalid action";
+            input.push(textInput(action.tool + " failed: " + detail));
+          }
+        }
+        if (batch.done && !needsFeedback) break;
+        input.push(
+          textInput(
+            "Continue your assignment using the action schema. Return done=true and an empty actions array when finished.",
+          ),
+        );
+      }
       if (specTurn) {
         // The PM's final response is a deliverable even when it makes no tool calls.
         if (!finalAnswer)
