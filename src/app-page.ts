@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Browser, BrowserContextOptions } from "@playwright/test";
 import { openWorker } from "./worker.js";
 import { validFile } from "./workspace.js";
@@ -19,9 +20,11 @@ export async function openAppPage(
   browser: Browser,
   app: string,
   options: BrowserContextOptions = {},
+  entry: "served" | "offlineFile" = "served",
 ) {
   const context = await browser.newContext({
     ...options,
+    ...(entry === "offlineFile" ? { offline: true } : {}),
     serviceWorkers: "block",
     acceptDownloads: false,
   });
@@ -34,11 +37,21 @@ export async function openAppPage(
     }
   }
   try {
-    if (fs.existsSync(path.join(app, "src/worker.js")))
+    if (entry === "served" && fs.existsSync(path.join(app, "src/worker.js")))
       worker = openWorker(app, false);
     await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
+      if (entry === "offlineFile") {
+        if (url.protocol !== "file:") return route.abort("internetdisconnected");
+        const assets = fs.realpathSync(path.join(app, "public"));
+        try {
+          const name = fs.realpathSync(fileURLToPath(url));
+          if (name.startsWith(assets + path.sep) && fs.statSync(name).isFile())
+            return route.continue();
+        } catch { /* Missing local asset. */ }
+        return route.abort();
+      }
       if (url.origin !== "http://factory.test") return route.abort();
       if (url.pathname.startsWith("/api/") && worker) {
         try {
@@ -145,13 +158,21 @@ export async function openAppPage(
     });
     protocol.on("Network.webSocketCreated", ({ url }) => networkAttempts.push("WebSocket " + url));
     await protocol.send("Network.enable");
+    if (entry === "offlineFile") {
+      await protocol.send("Network.overrideNetworkState", {
+        offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
+      });
+    }
     let documents = 0;
     protocol.on("Page.frameNavigated", ({ frame }) => {
       if (!frame.parentId) documents++;
     });
     await protocol.send("Page.enable");
     page.setDefaultTimeout(3000);
-    const response = await page.goto("http://factory.test/", {
+    const entryUrl = entry === "offlineFile"
+      ? pathToFileURL(path.resolve(app, "public/index.html")).href
+      : "http://factory.test/";
+    const response = await page.goto(entryUrl, {
       waitUntil: "domcontentloaded",
     });
     if (!response?.ok())

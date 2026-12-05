@@ -55,3 +55,26 @@ test("noStorageWrites distinguishes memory updates from transient browser writes
     assert.ok(broken.detail?.includes(storage));
   }
 });
+
+test("offlineFile runs the real counter from disk and exposes network dependencies", async () => {
+  const html = '<output>0</output><button>Add</button>';
+  const steps = [
+    { action: "text", selector: "output", value: "0" },
+    { action: "click", selector: "button" },
+    { action: "click", selector: "button" },
+    { action: "text", selector: "output", value: "2" },
+    { action: "reload" },
+    { action: "text", selector: "output", value: "0" },
+  ];
+  const good = await runFixture(html + `<script>
+    if (location.protocol === "file:" && !navigator.onLine) {
+      const output = document.querySelector("output");
+      document.querySelector("button").onclick = () => output.value = Number(output.value) + 1;
+    }
+  </script>`, steps, { entry: "offlineFile" });
+  assert.equal(good.passed, true, good.detail);
+  const broken = await runFixture(html + '<script src="https://unavailable.invalid/counter.js"></script>',
+    steps, { entry: "offlineFile" });
+  assert.equal(broken.failedStep?.number, 4, broken.detail);
+  assert.match(broken.detail ?? "", /Received.*0/);
+});

@@ -45,6 +45,7 @@ function isAssertion(step: z.infer<typeof stepSchema>) {
 }
 export const scenario = z
   .object({
+    entry: z.enum(["served", "offlineFile"]).optional(),
     criterion: z.string().min(1),
     title: z.string().min(1),
     outcome: z.string().trim().min(1).optional(),
@@ -123,7 +124,7 @@ export function parseHoldout(criteriaInput: unknown, testsInput: unknown) {
         "End the holdout with an assertion of the outcome: " + test.title,
       );
     const key = JSON.stringify([criterion.id, test.outcome]);
-    const trace = JSON.stringify(test.steps);
+    const trace = JSON.stringify([test.entry ?? "served", test.steps]);
     if (evidence.has(trace) && evidence.get(trace) !== key)
       throw Error(
         "Different outcomes need distinct executable evidence: " + test.title,
@@ -180,7 +181,7 @@ export async function checkApp(
       let session: Awaited<ReturnType<typeof openAppPage>> | undefined;
       let failedStep: Finding["failedStep"];
       try {
-        session = await openAppPage(browser, app);
+        session = await openAppPage(browser, app, {}, test.entry);
         const { page } = session;
         for (const [index, s] of test.steps.entries()) {
           failedStep = { number: index + 1, action: s };
