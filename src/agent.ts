@@ -18,6 +18,7 @@ function assignmentBrief(a: Assignment) {
   return {
     idea: a.idea,
     specRevision: a.specRevision,
+    failures: a.diagnosis?.failures,
     task: a.task,
     instructions: instructions[a.task.kind],
   };
@@ -42,6 +43,8 @@ function remainingActions(
           ".",
       );
   }
+  if (task.kind === "triage" && !session.made.length)
+    actions.push("Read implicated implementation files and use board_create to assign a scoped repair.");
   if (task.kind === "architecture") {
     if (session.made.length < 2)
       actions.push(
@@ -58,9 +61,10 @@ function remainingActions(
   }
   if (session.uxReview && !session.made.length)
     actions.push(...session.uxReview.needs());
-  if (task.kind === "review" && !session.verdict.readCode)
+  if (session.reviewPending.size)
     actions.push(
-      "Use read_file to inspect actual implementation code from the project.",
+      "Use read_file to inspect the remaining review files: " +
+        [...session.reviewPending].sort().join(", ") + ".",
     );
   if (task.kind === "qa" || task.kind === "ship") {
     if (!used.has("board_list"))
@@ -161,8 +165,10 @@ export async function runAgent(a: Assignment): Promise<AgentResult> {
     function result(cost: number | null) {
       if (verdict.blocked)
         throw Error(a.actor.role + " blocked: " + verdict.blocked);
-      if (a.task.kind === "review" && !verdict.readCode)
-        throw Error("Reviewer did not inspect implementation");
+      if (session.reviewPending.size)
+        throw Error(
+          "Reviewer did not inspect: " + [...session.reviewPending].sort().join(", "),
+        );
       const pending = made.length ? [] : session.uxReview?.needs();
       if (pending?.length)
         throw Error("Incomplete UX review: " + pending.join(" "));
@@ -175,8 +181,8 @@ export async function runAgent(a: Assignment): Promise<AgentResult> {
     const stream = query({
       prompt: JSON.stringify({
         ...assignmentBrief(a),
-        ...(session.uxReview
-          ? { requiredActions: session.uxReview.needs() }
+        ...(session.uxReview || a.task.kind === "review"
+          ? { requiredActions: remainingActions(a, session, new Set()) }
           : {}),
       }),
       options: {

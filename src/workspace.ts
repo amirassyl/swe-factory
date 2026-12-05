@@ -61,7 +61,7 @@ export function initApp(dir: string, run: string) {
   );
   const harness = path.join(app, ".factory");
   fs.mkdirSync(harness);
-  for (const file of ["gates.ts", "worker.ts", "workspace.ts", "check.ts"])
+  for (const file of ["app-page.ts", "gates.ts", "worker.ts", "workspace.ts", "check.ts"])
     fs.copyFileSync(
       path.join(import.meta.dirname, file),
       path.join(harness, file),

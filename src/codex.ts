@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { taskTools, type Assignment } from "./tools.js";
-import { criteriaSchema } from "./gates.js";
+import { approvalBehaviors, draftCriteriaSchema } from "./gates.js";
 import { startRpc, turnFailure, type RpcMessage } from "./codex-rpc.js";
 
 type Tools = ReturnType<typeof taskTools>["tools"];
@@ -28,7 +28,11 @@ export async function codexTurn(
       const specification = z.strictObject({
         stories: z.array(z.string()),
         criteria: z.array(
-          z.strictObject({ id: z.string(), title: z.string() }),
+          z.strictObject({
+            id: z.string(),
+            title: z.string(),
+            outcomes: z.array(z.string()),
+          }),
         ),
         assumptions: z.array(z.string()),
         blocked: z.string(),
@@ -293,7 +297,7 @@ export async function codexTurn(
         }
         if (document.blocked.trim())
           throw Error("PM blocked: " + document.blocked.slice(0, 600));
-        const criteria = criteriaSchema.parse(document.criteria);
+        const criteria = draftCriteriaSchema.parse(document.criteria);
         const stories = document.stories
           .map((story) => story.trim())
           .filter(Boolean);
@@ -307,7 +311,7 @@ export async function codexTurn(
           "",
           "## Acceptance criteria",
           "",
-          ...criteria.map((c) => "- **" + c.id + "** " + c.title),
+          ...approvalBehaviors(criteria).map((behavior) => "- " + behavior),
           "",
           "## Assumptions",
           "",

@@ -5,13 +5,15 @@ import { reviewSpec } from "./spec-review.js";
 import type { Assignment } from "./tools.js";
 import { Board, type Actor, type Task } from "./board.js";
 import { makeEmitter, type FactoryEvent } from "./events.js";
-import { initApp, git, buildFile } from "./workspace.js";
+import { initApp, git } from "./workspace.js";
 import { team } from "./roles.js";
 import { agentProvider, runAgent } from "./agent.js";
 import {
   checkApp,
   suite,
   criteriaSchema,
+  draftCriteriaSchema,
+  approvalBehaviors,
   featureTests,
   readJson,
   validateHoldout,
@@ -124,6 +126,7 @@ export async function runFactory(
   const active = new Map<string, Promise<void>>();
   let failure: unknown;
   const retries = new Map<string, number>();
+  const diagnostics = new Map<string, NonNullable<Assignment["diagnosis"]>>();
   let revision = 1;
   let specRevision: Assignment["specRevision"];
   emit("factory", "Factory", "msg", { text: idea, idea, provider });
@@ -155,24 +158,18 @@ export async function runFactory(
     report(actor, "holdout", holdout);
     const failed = [...unit, ...holdout].filter((r) => !r.passed);
     if (!failed.length) return holdout;
-    const files = fs
-      .readdirSync(app, { recursive: true, encoding: "utf8" })
-      .filter(buildFile);
-    const qa = { name: "qa", role: "QA" as const };
-    for (const id of new Set(failed.map((r) => r.id))) {
-      const finding = failed.find((r) => r.id === id)!;
-      const title = "Fix " + id + ": " + finding.title;
-      const bug = board.create({
-        id: "bug-" + (board.tasks.size + 1),
-        title,
-        role: "Engineer",
-        kind: "bug",
-        files,
-        deps: [],
-      }, actor);
-      board.depend(task, bug);
-      board.post(qa, "@eng-1 @eng-2 " + title);
-    }
+    const diagnosis = board.create({
+      id: "triage-" + (board.tasks.size + 1),
+      title: "Diagnose failed checks for " + [...new Set(failed.map((r) => r.id))].join(", "),
+      role: "QA",
+      kind: "triage",
+      files: [],
+      deps: [],
+    }, actor);
+    // Inspect the failures together: one defect can break several criteria.
+    // Error details can contain private selectors and stay off the shared board.
+    diagnostics.set(diagnosis.id, { gate: task.id, failures: failed });
+    board.depend(task, diagnosis);
     retry(task);
     return null;
   }
@@ -200,6 +197,7 @@ export async function runFactory(
         dir,
         idea,
         budget,
+        diagnosis: diagnostics.get(task.id),
         ...(task.kind === "spec" ? { specRevision } : {}),
         signal,
       });
@@ -209,6 +207,8 @@ export async function runFactory(
       const required = task.kind === "bug" ? [] : task.files;
       if (required.some((f) => !outcome.written.includes(f)))
         throw Error("Missing assigned artifacts for " + task.id);
+      if (task.kind === "triage" && !outcome.created)
+        throw Error("QA diagnosis produced no scoped repair");
       if (task.kind === "bug" && !outcome.written.length)
         throw Error("Repair produced no changes");
       if (
@@ -222,7 +222,7 @@ export async function runFactory(
           "Architecture must assign at least two features and an entry point",
         );
       if (task.kind === "spec") {
-        const criteria = criteriaSchema.parse(
+        const criteria = draftCriteriaSchema.parse(
           readJson(path.join(cwd, "criteria.json")),
         );
         const assumptions = z
@@ -231,7 +231,7 @@ export async function runFactory(
         const draft = {
           revision,
           request: idea,
-          behaviors: criteria.map((c) => c.id + " · " + c.title),
+          behaviors: approvalBehaviors(criteria),
           assumptions,
         };
         board.status(task, "review");

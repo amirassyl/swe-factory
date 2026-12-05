@@ -5,7 +5,7 @@ import { z } from "zod";
 import { openAppPage } from "./app-page.js";
 import { validFile } from "./workspace.js";
 
-const step = z.discriminatedUnion("action", [
+const stepSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("unit"),
     module: z.string().refine((v) => validFile(v) && v.endsWith(".js")),
@@ -37,19 +37,17 @@ const step = z.discriminatedUnion("action", [
     value: z.number().int().nonnegative(),
   }),
 ]);
+function isAssertion(step: z.infer<typeof stepSchema>) {
+  return ["text", "visible", "count", "unit"].includes(step.action);
+}
 export const scenario = z
   .object({
     criterion: z.string().min(1),
     title: z.string().min(1),
-    steps: z.array(step).min(1).max(30),
+    outcome: z.string().trim().min(1).optional(),
+    steps: z.array(stepSchema).min(1).max(30),
   })
-  .refine(
-    (s) =>
-      s.steps.some((a) =>
-        ["text", "visible", "count", "unit"].includes(a.action),
-      ),
-    "Include an assertion",
-  );
+  .refine((s) => s.steps.some(isAssertion), "Include an assertion");
 export const suite = z.array(scenario).min(1).max(40);
 export type Scenario = z.infer<typeof scenario>;
 export type Finding = {
@@ -58,33 +56,91 @@ export type Finding = {
   passed: boolean;
   detail?: string;
 };
+const outcomes = z
+  .array(z.string().trim().min(1))
+  .min(1)
+  .refine(
+    (items) => new Set(items).size === items.length,
+    "List each observable outcome only once per criterion",
+  );
+const criterion = z.object({
+  id: z.string().regex(/^AC-[1-9]\d*$/),
+  title: z.string().trim().min(1),
+  outcomes: outcomes.optional(),
+});
+// Runs created before outcome-level approval contain only id and title.
 export const criteriaSchema = z
-  .array(
-    z.object({
-      id: z.string().regex(/^AC-[1-9]\d*$/),
-      title: z.string().min(1),
-    }),
-  )
+  .array(criterion)
   .min(1)
   .max(20)
   .refine(
-    (a) => new Set(a.map((c) => c.id)).size === a.length,
+    (items) => new Set(items.map((c) => c.id)).size === items.length,
     "Duplicate criterion",
+  )
+  .refine(
+    (items) => items.reduce((n, c) => n + (c.outcomes?.length ?? 1), 0) <= 40,
+    "The approved outcomes must fit within the 40-scenario suite limit",
   );
+export const draftCriteriaSchema = criteriaSchema.refine(
+  (items) => items.every((c) => c.outcomes !== undefined),
+  "List the individually testable outcomes for each criterion",
+);
+export function approvalBehaviors(criteria: z.infer<typeof criteriaSchema>) {
+  return criteria.flatMap((c) =>
+    (c.outcomes ?? [c.title]).map(
+      (outcome) =>
+        c.id +
+        " · " +
+        (c.title === outcome ? outcome : c.title + " — " + outcome),
+    ),
+  );
+}
 export function readJson(file: string) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
-export function validateHoldout(app: string, dir: string) {
-  const criteria = criteriaSchema.parse(
-    readJson(path.join(app, "criteria.json")),
-  );
-  const tests = suite.parse(readJson(path.join(dir, "holdout.json")));
-  if (
-    criteria.some((c) => !tests.some((t) => t.criterion === c.id)) ||
-    tests.some((t) => !criteria.some((c) => c.id === t.criterion))
-  )
-    throw Error("Holdout must cover each numbered criterion");
+export function parseHoldout(criteriaInput: unknown, testsInput: unknown) {
+  const criteria = criteriaSchema.parse(criteriaInput);
+  const tests = suite.parse(testsInput);
+  const byId = new Map(criteria.map((c) => [c.id, c]));
+  const covered = new Map<string, Set<string>>();
+  const evidence = new Map<string, string>();
+  for (const test of tests) {
+    const criterion = byId.get(test.criterion);
+    if (!criterion) throw Error("Unknown holdout criterion " + test.criterion);
+    const outcomes = covered.get(criterion.id) ?? new Set<string>();
+    covered.set(criterion.id, outcomes);
+    if (!criterion.outcomes) continue;
+    if (!test.outcome || !criterion.outcomes.includes(test.outcome))
+      throw Error(
+        "Name an approved outcome for " + criterion.id + " in " + test.title,
+      );
+    if (!isAssertion(test.steps[test.steps.length - 1]))
+      throw Error(
+        "End the holdout with an assertion of the outcome: " + test.title,
+      );
+    const key = JSON.stringify([criterion.id, test.outcome]);
+    const trace = JSON.stringify(test.steps);
+    if (evidence.has(trace) && evidence.get(trace) !== key)
+      throw Error(
+        "Different outcomes need distinct executable evidence: " + test.title,
+      );
+    evidence.set(trace, key);
+    outcomes.add(test.outcome);
+  }
+  for (const c of criteria) {
+    const seen = covered.get(c.id);
+    if (!seen) throw Error("Missing holdout for " + c.id);
+    for (const outcome of c.outcomes ?? [])
+      if (!seen.has(outcome))
+        throw Error("Missing holdout for " + c.id + " · " + outcome);
+  }
   return tests;
+}
+export function validateHoldout(app: string, dir: string) {
+  return parseHoldout(
+    readJson(path.join(app, "criteria.json")),
+    readJson(path.join(dir, "holdout.json")),
+  );
 }
 export function featureTests(app: string) {
   const dir = path.join(app, "tests");

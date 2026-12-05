@@ -74,9 +74,14 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
     },
   ];
   const files: Record<string, string> = {
-    "criteria.json": JSON.stringify([{ id: "AC-1", title: "Displays notes" }]),
+    "criteria.json": JSON.stringify([{ id: "AC-1", title: "Displays notes", outcomes: ["Displays notes"] },
+      { id: "AC-2", title: "Shows the heading", outcomes: ["Shows the heading"] }]),
     "assumptions.json": '["Notes stay on one device."]',
-    "holdout.json": JSON.stringify(suites),
+    "holdout.json": JSON.stringify([
+      { ...suites[0], outcome: "Displays notes" },
+      { criterion: "AC-2", title: "Notes heading", outcome: "Shows the heading",
+        steps: [{ action: "visible", selector: "main" }] },
+    ]),
     "public/index.html": "<main>Notes</main>",
     "public/style.css": "main{color:black}",
     "tests/ui.json": JSON.stringify(suites),
@@ -111,6 +116,21 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       peak = Math.max(active, peak);
       await new Promise((resolve) => setTimeout(resolve, 20));
       active--;
+    }
+    if (a.task.kind === "triage") {
+      assert.deepEqual(a.diagnosis?.failures.map((f) => f.id), ["AC-1", "AC-2"]);
+      const assign = (files: string[]) => call("board_create", { title: "Repair the notes display", files });
+      await assert.rejects(() => assign(["public/index.html"]), /inspected/);
+      for (const name of ["public/index.html", "public/style.css", "tests/ui.json"])
+        await call("read_file", { name });
+      await assert.rejects(() => assign(["tests/ui.json"]), /read-only/);
+      await assert.rejects(() => assign(["public/index.html", "public/style.css"]), /per affected feature/);
+      await assign(["public/index.html"]);
+    }
+    if (a.task.kind === "bug") {
+      assert.deepEqual(a.task.files, ["public/index.html"]);
+      await assert.rejects(() => call("write_file", { name: "tests/ui.json", content: "[]" }));
+      await assert.rejects(() => call("write_file", { name: "public/style.css", content: "" }));
     }
     if (a.task.kind === "review") reviewCalls++;
     if (a.task.kind === "ship") shipAttempts++;
@@ -150,7 +170,7 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
           const draft = readReview(dir)!;
           assert.equal(draft.status, "pending");
           assert.equal(draft.request, "Notes");
-          assert.deepEqual(draft.behaviors, ["AC-1 · Displays notes"]);
+          assert.deepEqual(draft.behaviors, ["AC-1 · Displays notes", "AC-2 · Shows the heading"]);
           const first = draft.revision === 1;
           assert.deepEqual(draft.assumptions, [
             first ? "Notes sync across devices." : "Notes stay on one device.",
@@ -197,6 +217,7 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
     const board = JSON.parse(
       fs.readFileSync(path.join(dir, "board.json"), "utf8"),
     );
+    assert.equal(board.filter((t) => t.kind === "triage").length, 2);
     assert.equal(board.filter((t) => t.kind === "bug").length, 2);
     assert(board.every((t) => t.status === "done"));
     assert.equal(events.filter((e) => e.type === "ship").length, 1);

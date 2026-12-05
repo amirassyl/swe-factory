@@ -79,7 +79,10 @@ test("Codex calls the assigned tools over stdio and writes only validated artifa
     JSON.parse(fs.readFileSync(path.join(dir, "assumptions.json"), "utf8")),
     ["Notes are private to this browser."],
   );
-  assert.match(fs.readFileSync(path.join(dir, "SPEC.md"), "utf8"), /AC-1/);
+  assert.match(
+    fs.readFileSync(path.join(dir, "SPEC.md"), "utf8"),
+    /AC-1.*After reloading, the saved note is visible/,
+  );
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(dir, "criteria.json"), "utf8"))[0]
       .title,

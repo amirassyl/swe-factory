@@ -10,6 +10,7 @@ import type { Actor, Board, Task } from "./board.js";
 import { buildFile, validFile } from "./workspace.js";
 
 import { UxReview, readUxEvidence } from "./ux-review.js";
+import { parseHoldout, readJson, type Finding } from "./gates.js";
 import { uxStep } from "./ux-browser.js";
 
 function rendered({ png, tree }: { png: Buffer; tree: string }) {
@@ -33,6 +34,7 @@ export type Assignment = {
   cwd: string;
   dir: string;
   idea: string;
+  diagnosis?: { gate: string; failures: Finding[] };
   specRevision?: {
     previousSpec: string;
     behaviors: string[];
@@ -45,7 +47,24 @@ export type Assignment = {
 export function taskTools(a: Assignment) {
   const { task, board, actor, cwd, dir } = a;
   const made: Task[] = [];
-  const verdict = { blocked: "", readCode: false };
+  const verdict = { blocked: "" };
+  // Fresh on each review, including when a repair invalidates a prior sign-off.
+  const reviewPending = new Set<string>();
+  if (task.kind === "review") {
+    for (const name of ["SPEC.md", "criteria.json", "public/index.html"])
+      reviewPending.add(name);
+    const assets = path.join(cwd, "public");
+    if (fs.existsSync(assets)) {
+      const files = fs.readdirSync(assets, { recursive: true, encoding: "utf8" });
+      for (const file of files) {
+        const name = "public/" + file;
+        if (buildFile(name) && fs.statSync(path.join(cwd, name)).isFile())
+          reviewPending.add(name);
+      }
+    }
+    if (fs.existsSync(path.join(cwd, "src/worker.js")))
+      reviewPending.add("src/worker.js");
+  }
   const uxReview =
     task.kind === "ux"
       ? new UxReview(
@@ -59,6 +78,8 @@ export function taskTools(a: Assignment) {
         )
       : undefined;
   const written = new Set<string>();
+  const inspected = new Set<string>();
+  const repairOwners = new Set<string>();
   const ok = (value: unknown) => ({
     content: [
       {
@@ -77,7 +98,7 @@ export function taskTools(a: Assignment) {
         "criteria.json",
         "assumptions.json",
       ].includes(name));
-  const canCreate = ["architecture", "review", "ux"].includes(task.kind);
+  const canCreate = ["architecture", "review", "ux", "triage"].includes(task.kind);
   const tools: SdkMcpToolDefinition<any>[] = [
     tool("board_list", "List tasks and dependencies", {}, async () =>
       ok([...board.tasks.values()]),
@@ -122,13 +143,22 @@ export function taskTools(a: Assignment) {
     tool(
       "read_file",
       "Read a project file",
-      { name: z.string() },
-      async ({ name }) => {
-        if (!allowedRead(name)) throw Error("File outside assignment");
-        const content = fs.readFileSync(path.join(cwd, name), "utf8");
-        if (buildFile(name) && !name.startsWith("tests/"))
-          verdict.readCode = true;
-        return ok(content);
+      {
+        name: z.string(),
+        ...(task.kind === "review"
+          ? { related: z.array(z.string()).max(7).optional() }
+          : {}),
+      },
+      async ({ name, related }) => {
+        const names = [name, ...(related ?? [])];
+        if (!names.every(allowedRead)) throw Error("File outside assignment");
+        const contents = names.map((file) =>
+          fs.readFileSync(path.join(cwd, file), "utf8"),
+        );
+        if (task.kind === "triage") inspected.add(name);
+        for (const file of names) reviewPending.delete(file);
+        if (names.length === 1) return ok(contents[0]);
+        return ok(Object.fromEntries(names.map((file, i) => [file, contents[i]])));
       },
     ),
   ];
@@ -141,6 +171,8 @@ export function taskTools(a: Assignment) {
         async ({ name, content }) => {
           if (!task.files.includes(name) || !validFile(name))
             throw Error("File outside assignment");
+          if (name === "holdout.json")
+            parseHoldout(readJson(path.join(a.app, "criteria.json")), JSON.parse(content));
           const file = path.join(name === "holdout.json" ? dir : cwd, name);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, content);
@@ -181,6 +213,22 @@ export function taskTools(a: Assignment) {
             files.some((f) => !fs.existsSync(path.join(a.app, f)))
           )
             throw Error("Review bugs must reference existing app files");
+          let parent = task.kind === "architecture" ? board.require("qa") : task;
+          let repairOwner: Task | undefined;
+          if (task.kind === "triage") {
+            if (!a.diagnosis) throw Error("Missing QA diagnosis");
+            parent = board.require(a.diagnosis.gate);
+            if (!parent.deps.includes(task.id))
+              throw Error("Diagnosis does not belong to this gate");
+            if (files.some((f) => f.startsWith("tests/") || !inspected.has(f)))
+              throw Error("Assign only inspected implementation files; test suites are read-only");
+            repairOwner = [...board.tasks.values()].find((owner) =>
+              owner.kind === "feature" && owner.status === "done" &&
+              files.every((f) => owner.files.includes(f)),
+            );
+            if (!repairOwner || repairOwners.has(repairOwner.id))
+              throw Error("Create one scoped ticket per affected feature");
+          }
           const feature = task.kind === "architecture";
           const id =
             (feature ? "feature" : "bug") + "-" + (board.tasks.size + 1);
@@ -190,10 +238,11 @@ export function taskTools(a: Assignment) {
             title,
             role: "Engineer",
             kind: feature ? "feature" : "bug",
-            deps: feature ? ["architecture", "design"] : [],
+            deps: feature ? ["architecture", "design"] : repairOwner ? [task.id] : [],
             files,
           }, actor);
-          board.depend(feature ? board.require("qa") : task, next);
+          board.depend(parent, next);
+          if (repairOwner) repairOwners.add(repairOwner.id);
           made.push(next);
           return ok(next);
         },
@@ -268,6 +317,7 @@ export function taskTools(a: Assignment) {
     );
   return {
     uxReview,
+    reviewPending,
     verdict,
     tools,
     made,

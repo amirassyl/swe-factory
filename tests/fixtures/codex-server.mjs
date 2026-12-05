@@ -87,7 +87,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       } else if (request.params.outputSchema.properties.criteria) {
         answer = {
           stories: ["As a writer, I can save notes."],
-          criteria: [{ id: "AC-1", title: "A saved note survives reload." }],
+          criteria: [
+            {
+              id: "AC-1",
+              title: "A saved note survives reload.",
+              outcomes: ["After reloading, the saved note is visible."],
+            },
+          ],
           assumptions: ["Notes are private to this browser."],
           blocked: "",
         };
