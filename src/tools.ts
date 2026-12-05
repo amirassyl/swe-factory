@@ -17,7 +17,7 @@ export type Assignment = {
   cwd: string;
   dir: string;
   idea: string;
-  budget: number;
+  budget?: number;
   signal: AbortSignal;
 };
 export function taskTools(a: Assignment) {

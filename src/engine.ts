@@ -4,7 +4,7 @@ import { Board, type Actor, type Task } from "./board.js";
 import { makeEmitter, type FactoryEvent } from "./events.js";
 import { initApp, git, buildFile } from "./workspace.js";
 import { team } from "./roles.js";
-import { runAgent } from "./agent.js";
+import { agentProvider, runAgent } from "./agent.js";
 import {
   checkApp,
   suite,
@@ -86,11 +86,15 @@ export async function runFactory(
     !/^[a-zA-Z0-9][\w-]{0,119}$/.test(run)
   )
     throw Error("Invalid idea or run ID");
-  const maxCost = options.maxCost ?? 12;
+  const provider = agentProvider();
+  if (provider === "codex" && options.maxCost !== undefined)
+    throw Error(
+      "Codex subscription runs do not report USD costs. Use --max-minutes to limit the run, or select FACTORY_PROVIDER=claude for a USD cap.",
+    );
+  const maxCost = provider === "claude" ? options.maxCost ?? 12 : null;
   const maxMinutes = options.maxMinutes ?? 35;
   if (
-    !Number.isFinite(maxCost) ||
-    maxCost <= 0 ||
+    (maxCost !== null && (!Number.isFinite(maxCost) || maxCost <= 0)) ||
     !Number.isFinite(maxMinutes) ||
     maxMinutes <= 0 ||
     maxMinutes > 1440
@@ -100,7 +104,7 @@ export async function runFactory(
   // Exclusive marker prevents two simultaneous callers from reusing an ID.
   fs.writeFileSync(
     path.join(dir, "run.json"),
-    JSON.stringify({ idea, run, maxCost, maxMinutes }),
+    JSON.stringify({ idea, run, provider, maxCost, maxMinutes }),
     { flag: "wx" },
   );
   const emit = makeEmitter(dir, run, options.onEvent);
@@ -117,7 +121,7 @@ export async function runFactory(
   const active = new Map<string, Promise<void>>();
   let failure: unknown;
   const retries = new Map<string, number>();
-  emit("factory", "Factory", "msg", { text: idea, idea });
+  emit("factory", "Factory", "msg", { text: idea, idea, provider });
   const app = initApp(dir, run);
   seedBoard(board);
   function retry(task: Task) {
@@ -167,7 +171,7 @@ export async function runFactory(
     retry(task);
     return null;
   }
-  async function perform(actor: Actor, task: Task, budget: number) {
+  async function perform(actor: Actor, task: Task, budget?: number) {
     // Each writing role gets an immutable base and a separate index. Git
     // commits and merges below are synchronous, serializing the merge queue.
     const base = git(app, "rev-parse", "HEAD");
@@ -192,9 +196,9 @@ export async function runFactory(
         budget,
         signal,
       });
-      cost += outcome.cost;
+      if (outcome.cost !== null) cost += outcome.cost;
       signal.throwIfAborted();
-      if (cost > maxCost) throw Error("Cost cap reached");
+      if (maxCost !== null && cost > maxCost) throw Error("Cost cap reached");
       const required = task.kind === "bug" ? [] : task.files;
       if (required.some((f) => !outcome.written.includes(f)))
         throw Error("Missing assigned artifacts for " + task.id);
@@ -285,12 +289,16 @@ export async function runFactory(
       if (failure) throw failure;
       for (const actor of team) {
         if (active.has(actor.name)) continue;
-        const remaining = maxCost - cost - reserved;
+        const remaining =
+          maxCost === null ? Infinity : maxCost - cost - reserved;
         if (remaining < 0.01) break;
         const task = board.claim(actor);
         if (!task) continue;
-        const budget = Math.min(3, remaining / (active.size === 0 ? 2 : 1));
-        reserved += budget;
+        const budget =
+          maxCost === null
+            ? undefined
+            : Math.min(3, remaining / (active.size === 0 ? 2 : 1));
+        reserved += budget ?? 0;
         const job = perform(actor, task, budget)
           .catch((error) => {
             board.status(task, "blocked");
@@ -298,20 +306,20 @@ export async function runFactory(
             controller.abort(error);
           })
           .finally(() => {
-            reserved -= budget;
+            reserved -= budget ?? 0;
             active.delete(actor.name);
           });
         active.set(actor.name, job);
       }
       if (!active.size)
         throw Error(
-          cost + 0.01 >= maxCost
+          maxCost !== null && cost + 0.01 >= maxCost
             ? "Cost cap reached"
             : "No eligible task; board is blocked",
         );
       await Promise.race(active.values());
     }
-    return { url, cost };
+    return { url, cost: maxCost === null ? null : cost, provider };
   } catch (error) {
     controller.abort(error);
     await Promise.allSettled(active.values());

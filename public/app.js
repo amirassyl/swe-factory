@@ -58,7 +58,9 @@ function reset() {
     idea: "",
     start: null,
     last: null,
-    usd: 0,
+    provider: null,
+    usd: null,
+    tokens: null,
     tasks: new Map(),
     messages: [],
     tools: [],
@@ -86,6 +88,8 @@ function apply(event, eventId) {
   state.start ??= Date.parse(ts);
   state.last = Date.parse(ts);
   if (data.idea) state.idea = String(data.idea);
+  if (data.provider === "codex" || data.provider === "claude")
+    state.provider = data.provider;
   switch (type) {
     case "task":
       if (data.id && Object.hasOwn(lanes, data.status))
@@ -103,7 +107,9 @@ function apply(event, eventId) {
       state.gates.set(String(data.name), data);
       break;
     case "cost":
-      if (Number.isFinite(data.usd)) state.usd += data.usd;
+      if (Number.isFinite(data.usd)) state.usd = (state.usd ?? 0) + data.usd;
+      if (Number.isSafeInteger(data.tokens) && data.tokens >= 0)
+        state.tokens = (state.tokens ?? 0) + data.tokens;
       break;
     case "ship":
       state.ship = data;
@@ -143,7 +149,19 @@ function metrics() {
   const hold = gates.filter(([name]) => /holdout/i.test(name)).at(-1)?.[1];
   const values = {
     Elapsed: elapsed(),
-    Spend: "$" + state.usd.toFixed(2),
+    ...(state.provider === "codex"
+      ? {
+          "ChatGPT plan":
+            state.tokens === null
+              ? "Subscription"
+              : state.tokens.toLocaleString() + " tokens",
+        }
+      : {
+          Spend:
+            state.usd === null && state.provider !== "claude"
+              ? "—"
+              : "$" + (state.usd ?? 0).toFixed(2),
+        }),
     "Tasks done":
       tasks.filter((t) => t.status === "done").length + " / " + tasks.length,
     Tests: unit ? unit.passed + " / " + unit.total : "—",

@@ -32,6 +32,7 @@ function update(id, status) {
 const msg = (agent, text) => emit(agent, "msg", { text });
 emit("pm", "msg", {
   idea: "Build a shared field notebook",
+  provider: "codex",
   text: "Opening the field notebook brief.",
 });
 task("spec", "Define notebook criteria", "pm", "claimed");
@@ -52,8 +53,8 @@ msg("eng-1", "The editing flow is ready for tests.");
 msg("eng-2", "Checking local persistence after reload.");
 emit("eng-2", "tool", { name: "write_file", detail: "src/storage.js" });
 emit("eng-1", "tool", { name: "write_file", detail: "public/editor.js" });
-emit("eng-1", "cost", { usd: 0.21 });
-emit("eng-2", "cost", { usd: 0.18 });
+emit("eng-1", "cost", { provider: "codex", usd: null, tokens: 2840 });
+emit("eng-2", "cost", { provider: "codex", usd: null, tokens: 2310 });
 export const demoStart = fixture.length;
 update("editor", "done");
 update("store", "done");
