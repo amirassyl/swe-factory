@@ -18,6 +18,7 @@ function assignmentBrief(a: Assignment) {
   return {
     idea: a.idea,
     specRevision: a.specRevision,
+    gateResults: a.gateResults,
     failures: a.diagnosis?.failures,
     task: a.task,
     instructions: instructions[a.task.kind],

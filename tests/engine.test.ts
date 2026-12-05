@@ -117,6 +117,8 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       await new Promise((resolve) => setTimeout(resolve, 20));
       active--;
     }
+    if (a.task.kind === "qa")
+      assert.deepEqual(a.gateResults, { tests: { passed: 2, total: 2 }, holdout: { passed: 2, total: 2 } });
     if (a.task.kind === "triage") {
       assert.deepEqual(a.diagnosis?.failures.map((f) => f.id), ["AC-1", "AC-2"]);
       const assign = (files: string[]) => call("board_create", { title: "Repair the notes display", files });

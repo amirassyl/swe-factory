@@ -34,6 +34,7 @@ export type Assignment = {
   cwd: string;
   dir: string;
   idea: string;
+  gateResults?: Record<"tests" | "holdout", { passed: number; total: number }>;
   diagnosis?: { gate: string; failures: Finding[] };
   specRevision?: {
     previousSpec: string;

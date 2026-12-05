@@ -140,11 +140,12 @@ export async function runFactory(
     board.status(task, "todo");
   }
   function report(actor: Actor, name: string, results: Finding[]) {
-    emit(actor.name, actor.role, "gate", {
-      name,
+    const counts = {
       passed: results.filter((r) => r.passed).length,
       total: results.length,
-    });
+    };
+    emit(actor.name, actor.role, "gate", { name, ...counts });
+    return counts;
   }
   async function verify(actor: Actor, task: Task) {
     const unit = await services.check(app, featureTests(app), signal);
@@ -154,10 +155,12 @@ export async function runFactory(
       signal,
       path.join(dir, "screen.png"),
     );
-    report(actor, "tests", unit);
-    report(actor, "holdout", holdout);
+    const gateResults = {
+      tests: report(actor, "tests", unit),
+      holdout: report(actor, "holdout", holdout),
+    };
     const failed = [...unit, ...holdout].filter((r) => !r.passed);
-    if (!failed.length) return holdout;
+    if (!failed.length) return { holdout, gateResults };
     const diagnosis = board.create({
       id: "triage-" + (board.tasks.size + 1),
       title: "Diagnose failed checks for " + [...new Set(failed.map((r) => r.id))].join(", "),
@@ -187,7 +190,8 @@ export async function runFactory(
       git(app, "worktree", "add", "-b", branch, cwd, "HEAD");
     }
     try {
-      if (task.kind === "qa" && !(await verify(actor, task))) return;
+      const verified = task.kind === "qa" ? await verify(actor, task) : undefined;
+      if (verified === null) return;
       const outcome = await services.agent({
         actor,
         task,
@@ -197,6 +201,7 @@ export async function runFactory(
         dir,
         idea,
         budget,
+        gateResults: verified?.gateResults,
         diagnosis: diagnostics.get(task.id),
         ...(task.kind === "spec" ? { specRevision } : {}),
         signal,
@@ -288,11 +293,11 @@ export async function runFactory(
           .parse(readJson(path.join(app, "criteria.json")))
           .map((c) => ({
             ...c,
-            test: results
+            test: results.holdout
               .filter((r) => r.id === c.id)
               .map((r) => r.title)
               .join(", "),
-            passed: results.filter((r) => r.id === c.id).every((r) => r.passed),
+            passed: results.holdout.filter((r) => r.id === c.id).every((r) => r.passed),
           }));
         emit(actor.name, actor.role, "ship", { ...shipped, criteria });
       }
