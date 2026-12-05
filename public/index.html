@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#f6f6f1" />
+    <title>SWE Factory · Mission control</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./" aria-label="SWE Factory home"
+        ><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>SWE
+        Factory</a
+      ><span class="crumb">/ &nbsp; Workspace</span>
+      <div class="header-controls">
+        <label class="visually-hidden" for="source">Event source</label
+        ><select id="source">
+          <option value="live">Live engine</option>
+          <option value="replay">Saved replay</option>
+          <option value="demo">Demo replay</option></select
+        ><button id="new-run" class="primary">New run</button>
+      </div>
+    </header>
+    <main>
+      <section aria-labelledby="mission">
+        <div class="titlebar">
+          <h1 id="mission">Mission control</h1>
+          <span class="connection" id="connection" role="status"
+            >Connecting</span
+          >
+        </div>
+        <div class="brief">
+          <strong id="idea">Waiting for a run</strong><span id="run-id"></span>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <ol class="stages" id="stages" aria-label="Production stages"></ol>
+        <div class="playback" id="playback" hidden>
+          <button id="play">Play</button
+          ><label for="seek">Replay position</label
+          ><input type="range" id="seek" min="0" max="0" value="0" /><output
+            id="position"
+          ></output
+          ><button id="speed" aria-label="Playback speed">1×</button>
+        </div>
+      </section>
+      <div class="workspace">
+        <section class="floor-section" aria-labelledby="floor-title">
+          <div class="section-heading">
+            <h2 id="floor-title">Office floor</h2>
+            <span class="legend"><i></i> Working <i></i> Idle</span>
+          </div>
+          <div class="floor" id="floor"></div>
+        </section>
+        <aside class="channel" aria-labelledby="channel-title">
+          <div class="section-heading">
+            <h2 id="channel-title">Team channel</h2>
+            <span id="post-count" class="mono"></span>
+          </div>
+          <div id="messages" class="messages"></div>
+        </aside>
+      </div>
+      <section aria-labelledby="board-title">
+        <div class="section-heading">
+          <h2 id="board-title">Task board</h2>
+          <span id="board-count" class="mono"></span>
+        </div>
+        <div class="board" id="board"></div>
+      </section>
+      <section aria-labelledby="ship-title">
+        <div class="section-heading"><h2 id="ship-title">Release</h2></div>
+        <div class="ship" id="ship"></div>
+      </section>
+    </main>
+    <dialog id="run-dialog">
+      <form id="run-form">
+        <div class="section-heading">
+          <h2>Start a run</h2>
+          <button type="button" class="close">Close</button>
+        </div>
+        <label for="run-idea">What should the factory build?</label
+        ><textarea
+          id="run-idea"
+          required
+          maxlength="4000"
+          rows="4"
+          placeholder="A simple notes app"
+        ></textarea>
+        <p id="run-error" role="alert"></p>
+        <button class="primary" id="submit-run">Start run</button>
+      </form>
+    </dialog>
+    <dialog class="drawer" id="agent-dialog">
+      <div class="section-heading">
+        <h2 id="agent-title">Agent activity</h2>
+        <button type="button" class="close">Close</button>
+      </div>
+      <div id="agent-detail"></div>
+    </dialog>
+  </body>
+</html>
