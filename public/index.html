@@ -55,6 +55,10 @@
               ><span id="run-state"></span>
             </p>
           </div>
+          <div class="project-actions">
+          <button type="button" id="new-brief" aria-haspopup="dialog" hidden>
+            Start a new project
+          </button>
           <label class="viewing"
             ><span class="visually-hidden">Viewing</span
             ><select id="source">
@@ -63,6 +67,7 @@
               <option value="demo">Demo</option>
             </select></label
           >
+          </div>
         </header>
         <section
           id="spec-review"
@@ -138,16 +143,11 @@
           ></output>
           <button id="speed" aria-label="Playback speed">1×</button>
         </div>
-        <details class="details">
+        <details class="details" id="build-step">
           <summary>
             <span class="step" aria-hidden="true">2</span>Tasks, workers and release
           </summary>
-          <div class="section-heading">
-            <p id="run-id"></p>
-            <button id="new-brief" aria-haspopup="dialog">
-              Start a different brief
-            </button>
-          </div>
+          <p id="run-id"></p>
           <div class="metrics" id="metrics"></div>
           <div class="section-heading">
             <h2>Task board</h2>
@@ -198,7 +198,7 @@
             id="ask-input"
             required
             maxlength="1000"
-            placeholder="Why did QA fail? What does AC-2 check?"
+            placeholder="How is my app coming along?"
             autocomplete="off"
           /><button class="primary">Ask</button>
         </div>

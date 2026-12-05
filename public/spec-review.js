@@ -1,6 +1,7 @@
 const byId = (id) => document.getElementById(id);
 let current;
 let refreshTimer;
+let runOver = ""; // "", "finished" or "stopped"
 
 function setEditing(editing) {
   byId("spec-actions").hidden = editing;
@@ -23,15 +24,29 @@ const copy = {
   revise: ["Changes requested", "The Manager is updating the spec. You'll review the next draft here."],
   approve: ["Spec approved", "The team is building from this spec."],
 };
+// Once the run has ended, say what became of the approved spec.
+const approvedAfterRun = {
+  finished: "The team built this app from this spec.",
+  stopped: "The run stopped before the app was finished.",
+};
+function statusMessage(status) {
+  return (status === "approve" && approvedAfterRun[runOver]) || copy[status][1];
+}
 function showSpec(open) {
   byId("spec-draft").hidden = !open;
   byId("spec-toggle").setAttribute("aria-expanded", String(open));
   byId("spec-toggle").textContent = open ? "Hide spec" : "View spec";
 }
+// Lets the page show later steps only once the spec is approved.
+export function specApproved() {
+  return current?.status === "approve";
+}
 function showStatus(review, status) {
   review.status = status;
+  dispatchEvent(new Event("spec-status"));
   const pending = status === "pending";
-  const [title, message] = copy[status];
+  const [title] = copy[status];
+  const message = statusMessage(status);
   const step = document.createElement("span");
   step.className = "step" + (status === "approve" ? " done" : "");
   step.setAttribute("aria-hidden", "true");
@@ -92,7 +107,12 @@ async function refresh(review) {
 
 // A gate event identifies the run and draft. The endpoint holds the current
 // decision, including one made in another tab or through the CLI.
-export function selectSpecReview(run, revision) {
+export function selectSpecReview(run, revision, over = "") {
+  if (over !== runOver) {
+    runOver = over;
+    if (current?.status && current.status !== "closed")
+      byId("spec-status").textContent = statusMessage(current.status);
+  }
   if (!current && (!run || !revision)) return;
   if (current?.run === run && revision <= current.revision) return;
   clearTimeout(refreshTimer);

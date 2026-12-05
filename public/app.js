@@ -1,5 +1,5 @@
 import { demoEvents, demoStart } from "./demo.js";
-import { selectSpecReview } from "./spec-review.js";
+import { selectSpecReview, specApproved } from "./spec-review.js";
 const office = window.OfficeScene;
 
 const $ = (id) => document.getElementById(id);
@@ -516,6 +516,7 @@ function release() {
   }
   const href = url(data.url),
     pr = url(data.pr);
+  const links = el("p", undefined, "ship-links");
   for (const [name, dest] of [
     ["Open preview", href],
     ["View pull request", pr],
@@ -525,8 +526,9 @@ function release() {
     a.href = dest;
     a.rel = "noopener noreferrer";
     a.target = "_blank";
-    panel.append(a);
+    links.append(a);
   }
+  if (links.childElementCount) panel.append(links);
   if (href) {
     const frame = el("iframe");
     frame.title = "Shipped app preview";
@@ -650,11 +652,22 @@ function awaitingSpec() {
     Boolean(state.gates.get("spec-review"))
   );
 }
+// The shipped app's preview link, once a run has launched successfully.
+function previewUrl() {
+  return !state.failed && !pendingAttempt && !waitingForRun && source !== "demo"
+    ? url(state.ship?.url)
+    : null;
+}
 function runControls() {
   const btn = $("new-run");
   const running = source === "live" && state.run && !finished();
-  btn.textContent =
-    pendingAttempt || waitingForRun
+  const preview = previewUrl();
+  // After a launch the dock button opens the result, at the same width as
+  // the "I want to build a new project" button it replaces.
+  btn.classList.toggle("preview", Boolean(preview));
+  btn.textContent = preview
+    ? "Open preview"
+    : pendingAttempt || waitingForRun
       ? "Starting…"
       : awaitingSpec()
         ? "Review spec"
@@ -666,6 +679,8 @@ function runControls() {
   btn.disabled = Boolean(
     waitingForRun || pendingAttempt || (running && !awaitingSpec()),
   );
+  // Offered once a project exists; before that the dock button starts one.
+  $("new-brief").hidden = !(source === "live" && state.run);
   $("new-brief").disabled = Boolean(waitingForRun || pendingAttempt);
   $("run-reason").textContent = $("run-reason").title =
     launchError || failureReason();
@@ -690,9 +705,20 @@ function render() {
   $("run-state").textContent = runState();
   $("run-id").textContent = state.run + (state.failed ? " · Run failed" : "");
   selectSpecReview(
-    source === "live" && !finished() ? state.run : undefined,
+    // Step 1 stays after the run ends, so step 2 never stands alone. Demo
+    // runs have no stored spec.
+    source !== "demo" ? state.run : undefined,
     state.gates.get("spec-review")?.revision,
+    state.failed ? "stopped" : finished() ? "finished" : "",
   );
+  // A new live project shows only its spec until you approve it; tasks,
+  // workers and release appear once the team starts building.
+  $("build-step").hidden =
+    source === "live" &&
+    !!state.run &&
+    !finished() &&
+    !state.failed &&
+    !specApproved();
   metrics();
   progressBar();
   if ($("worker-dialog").open) workerPanel();
@@ -876,6 +902,11 @@ function openBrief(launcher) {
 }
 $("new-brief").onclick = () => openBrief($("new-brief"));
 $("new-run").onclick = () => {
+  const preview = previewUrl();
+  if (preview) {
+    open(preview, "_blank", "noopener,noreferrer");
+    return;
+  }
   if (awaitingSpec()) {
     $("spec-review").scrollIntoView({ block: "center" });
     $("spec-approve").focus({ preventScroll: true });
@@ -883,11 +914,26 @@ $("new-run").onclick = () => {
     startRun(state.idea);
   else openBrief($("new-run"));
 };
+// Place a pop-up just above its dock button, aligned to the button's outer
+// edge, and grow it out of that corner.
+function anchorAbove(dialog, button, side) {
+  const r = button.getBoundingClientRect();
+  const gap = innerHeight - r.top + 12;
+  dialog.style.setProperty("--dock-gap", gap + "px");
+  dialog.style.bottom = gap + "px";
+  dialog.style.top = "auto";
+  dialog.style.left = side === "left" ? Math.max(12, r.left) + "px" : "auto";
+  dialog.style.right =
+    side === "right" ? Math.max(12, innerWidth - r.right) + "px" : "auto";
+  dialog.style.transformOrigin = side + " bottom";
+}
 $("channel-open").onclick = () => {
+  anchorAbove($("channel-dialog"), $("channel-open"), "right");
   openDialog("channel-dialog", $("channel-open"));
   channel();
 };
 $("ask-open").onclick = () => {
+  anchorAbove($("ask-dialog"), $("ask-open"), "left");
   openDialog("ask-dialog", $("ask-open"));
   $("ask-input").focus();
 };
@@ -994,3 +1040,4 @@ setInterval(() => {
     $("metrics").querySelector("dd").textContent = elapsed();
 }, 1000);
 setSource(new URLSearchParams(location.search).has("demo") ? "demo" : "live");
+addEventListener("spec-status", () => render());

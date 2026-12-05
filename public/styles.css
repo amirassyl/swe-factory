@@ -325,8 +325,10 @@ button:disabled {
 #run-reason:not(:empty) {
   color: #fff;
   font-size: 13px;
+  /* One line when it fits; wraps to a second line, never cropped. */
   width: max-content;
-  white-space: nowrap;
+  max-width: calc(100vw - 2 * var(--gutter));
+  text-align: center;
   overflow-wrap: normal;
 }
 
@@ -516,12 +518,27 @@ label {
   border-top: 1px solid var(--line);
   margin-top: var(--s-2);
 }
-.card small,
-.ship a {
+.card small {
   display: block;
+}
+/* Release links sit in one quiet row, clear of the preview below. */
+.ship-links {
+  display: flex;
+  gap: var(--s-4);
+  margin: 0 0 var(--s-3);
+  font: var(--small);
+  letter-spacing: var(--label-track);
 }
 .ship a {
   color: #fff;
+  text-decoration: none;
+}
+.ship a:hover {
+  text-decoration: underline;
+}
+.ship a:focus-visible {
+  outline: none;
+  text-decoration: underline;
 }
 .ship iframe {
   width: 100%;
@@ -1193,6 +1210,7 @@ select:hover {
 /* Quiet controls, teamLab-style: text only, no box. The underline appears on
    hover; keyboard focus keeps the standard outline. */
 #source,
+#new-brief,
 #spec-toggle,
 #spec-revise,
 #spec-cancel {
@@ -1215,6 +1233,7 @@ select:hover {
   background-position: right 0 center;
 }
 #source:hover,
+#new-brief:hover:enabled,
 #spec-toggle:hover:enabled,
 #spec-revise:hover:enabled,
 #spec-cancel:hover:enabled {
@@ -1232,4 +1251,258 @@ select:hover {
 }
 #spec-cancel {
   margin-left: var(--s-4);
+}
+/* Header controls: Start a new project, then the Viewing picker. */
+.project > .project-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-5);
+  flex-shrink: 0;
+}
+#new-brief[hidden] {
+  display: none;
+}
+.ship a {
+  text-underline-offset: 4px;
+}
+
+
+/* Pop-ups: retro desktop windows, in our palette. A solid ink window with a
+   2px paper frame and a hard black drop shadow; the heading row is the title
+   bar: a paper strip with ink type, a small window glyph on the left and a
+   bevelled pixel close box on the right. Fonts are unchanged. */
+dialog {
+  --win-frame: var(--paper);
+  --win-ink: var(--ink-0);
+  padding: var(--s-5);
+  border: 2px solid var(--win-frame);
+  border-radius: 0;
+  background: var(--ink-2);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.06),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.45),
+    6px 6px 0 0 #000;
+}
+dialog::backdrop {
+  background: rgba(7, 8, 10, 0.55);
+  backdrop-filter: none;
+}
+/* Title bar */
+dialog .section-heading {
+  position: sticky;
+  /* Sticky offsets count from inside the padding, so cancel it. */
+  top: calc(-1 * var(--s-5));
+  z-index: 1;
+  gap: var(--s-2);
+  margin: calc(-1 * var(--s-5)) calc(-1 * var(--s-5)) var(--s-5);
+  padding: 6px 8px 6px 12px;
+  background: var(--win-frame);
+  color: var(--win-ink);
+  border-bottom: 2px solid var(--win-ink);
+}
+dialog .section-heading::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 10px;
+  border: 2px solid var(--win-ink);
+  box-shadow: inset 0 2px 0 var(--win-ink);
+}
+dialog .section-heading h2,
+dialog .section-heading .eyebrow,
+dialog .section-heading #post-count {
+  color: var(--win-ink);
+}
+/* Close: a bevelled pixel box with a dark cross. */
+dialog .close,
+dialog .close:hover:enabled,
+dialog .close:active,
+dialog .close:focus-visible {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  border: 2px solid var(--win-ink);
+  border-radius: 0;
+  background-color: var(--paper);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M1 1l8 8M9 1l-8 8' stroke='%2307080a' stroke-width='2'/%3E%3C/svg%3E");
+  box-shadow:
+    inset -2px -2px 0 rgba(0, 0, 0, 0.25),
+    inset 2px 2px 0 #fff;
+}
+dialog .close:hover:enabled {
+  background-color: #fff;
+}
+dialog .close:active {
+  box-shadow:
+    inset 2px 2px 0 rgba(0, 0, 0, 0.25),
+    inset -2px -2px 0 #fff;
+}
+dialog .close:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+/* Square, sunken fields and square buttons inside the window. */
+dialog textarea,
+dialog .composer input {
+  border-radius: 0;
+  border: 2px solid var(--ink-0);
+  background: var(--ink-1);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.4);
+}
+dialog button,
+dialog .primary {
+  border-radius: 0;
+}
+/* Worker window: name and status share the title bar's one line. The status
+   is a small ink tag after the name. */
+#worker-dialog .section-heading > div {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+}
+#worker-dialog #worker-title {
+  order: 1;
+}
+#worker-dialog .eyebrow {
+  order: 2;
+  margin: 0;
+  padding: 0 6px;
+  background: var(--win-ink);
+  color: var(--paper);
+}
+#worker-dialog .eyebrow:empty {
+  display: none;
+}
+/* Keyboard focus on the close box: an ink ring inside the bar, not a white box. */
+dialog .close:focus-visible {
+  outline: 2px solid var(--win-ink);
+  outline-offset: 1px;
+}
+
+/* Title bar scale: the window title is the 13/700 emphasis style, the
+   glyph and close box are sized to that line, so the bar is a slim strip
+   and the content leads. */
+dialog .section-heading {
+  align-items: center;
+  min-height: 0;
+  padding: 4px 6px 4px 10px;
+  margin-bottom: var(--s-4);
+}
+dialog .section-heading h2 {
+  font: var(--h3);
+}
+dialog .section-heading::before {
+  width: 12px;
+  height: 8px;
+  border-width: 2px;
+  box-shadow: inset 0 1px 0 var(--win-ink);
+}
+dialog .section-heading #post-count,
+dialog .section-heading .eyebrow {
+  font: var(--fine);
+  letter-spacing: var(--label-track);
+}
+dialog .close,
+dialog .close:hover:enabled,
+dialog .close:active,
+dialog .close:focus-visible {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  background-size: 8px 8px;
+}
+#worker-dialog .section-heading {
+  align-items: center;
+}
+
+/* Ask composer: field and button share one 32px row, button sized to its
+   12px label. */
+dialog .composer input,
+dialog .composer .primary {
+  height: 32px;
+  min-height: 32px;
+}
+dialog .composer input {
+  padding: 0 10px;
+}
+dialog .composer .primary {
+  padding: 0 12px;
+  font: var(--small);
+  letter-spacing: var(--label-track);
+}
+
+/* Ask and Activity feed open out of their dock buttons: app.js places each
+   just above its button and sets the transform origin to the button's
+   corner. */
+#ask-dialog,
+#channel-dialog {
+  inset: auto;
+  margin: 0;
+  max-height: calc(100svh - var(--dock-gap, 96px) - 24px);
+}
+#ask-dialog[open],
+#channel-dialog[open] {
+  animation: grow-from-button 200ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+@keyframes grow-from-button {
+  from {
+    transform: scale(0.15);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #ask-dialog[open],
+  #channel-dialog[open] {
+    animation: none;
+  }
+}
+/* The worker window's title is just the name: no status tag. */
+#worker-dialog #worker-status {
+  display: none;
+}
+/* Window titles: between the 13px body emphasis and the 20px page title,
+   so they read as headings without crowding the bar. The window glyph and
+   close box scale with them. */
+dialog .section-heading {
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+}
+dialog .section-heading h2 {
+  font: 700 16px / 1.4 var(--font-sans);
+}
+dialog .section-heading::before {
+  width: 18px;
+  height: 13px;
+  border-width: 2px;
+  box-shadow: inset 0 3px 0 var(--win-ink);
+}
+dialog .close,
+dialog .close:hover:enabled,
+dialog .close:active,
+dialog .close:focus-visible {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  background-size: 9px 9px;
+}
+/* Ask Scramble: more space between the title bar and the prompt. */
+#ask-dialog .section-heading {
+  margin-bottom: var(--s-6);
+}
+/* Ask: the label starts where the typed text does (2px border + 10px padding). */
+#ask-dialog label {
+  padding-left: 12px;
+}
+
+#build-step[hidden] {
+  display: none;
+}
+
+/* After a launch the dock button reads Open preview, kept at the width of
+   "I want to build a new project" (13px Helvetica, about 14em). */
+#new-run.preview {
+  min-width: 14em;
 }
