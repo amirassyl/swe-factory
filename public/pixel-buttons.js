@@ -3,8 +3,8 @@
 // them. Only the three dock buttons get this treatment.
 (() => {
   const SLAT = 6; // px per slat, so the wave reads as pixel columns
-  const BASE = 2; // every slat lifts this much on hover
-  const PEAK = 3; // extra lift for the slat under the cursor
+  const BASE = 3; // every slat lifts this much on hover
+  const PEAK = 5; // extra lift for the slat under the cursor
   const still = matchMedia("(prefers-reduced-motion: reduce)");
 
   function build(btn) {
