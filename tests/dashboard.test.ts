@@ -16,13 +16,14 @@ test("dashboard serves recorded runs, resumes SSE, and restricts preview files a
   const log = path.join(dir, "one/events.jsonl");
   fs.writeFileSync(log, '{"n":1}\n{"n":2}\n{"partial"');
   fs.symlinkSync(log, path.join(assets, "leak"));
-  const done = Promise.withResolvers<void>();
-  t.after(() => done.resolve());
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => { finish = resolve; });
+  t.after(() => finish());
   const app = createDashboard(
     dir,
     async ({ idea }) => {
       assert.equal(idea, "notes");
-      await done.promise;
+      await done;
     },
     undefined,
     async () => ({
