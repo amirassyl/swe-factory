@@ -181,6 +181,15 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       },
     );
     assert.equal(result.url, "/preview/test-run/");
+    const transfers = events.filter((e) => e.type === "handoff");
+    const toArchitect = transfers.filter((e) => e.data.from === "pm" && e.data.to === "architect");
+    assert.equal(toArchitect.length, 1);
+    assert.equal(toArchitect[0].data.taskId, "spec");
+    assert.equal(toArchitect[0].run, "test-run");
+    assert(transfers.some((e) => e.data.from === "architect" && e.data.to === "eng-1"));
+    assert(transfers.some((e) => e.data.from === "eng-1" && e.data.to === "qa"));
+    assert(transfers.every((e) => typeof e.data.eventId === "string" && e.data.from !== e.data.to));
+    assert.equal(new Set(transfers.map((e) => e.data.eventId)).size, transfers.length);
     assert.equal(specAttempts, 2);
     assert.equal(peak, 2);
     assert.equal(reviewCalls, 2);

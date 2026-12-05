@@ -1,17 +1,17 @@
 import { demoEvents, demoStart } from "./demo.js";
 import { selectSpecReview } from "./spec-review.js";
-import { drawDesk } from "./floor.js";
+const office = window.OfficeScene;
 
 const $ = (id) => document.getElementById(id);
 const roster = {
-  pm: "Product manager",
+  pm: "Manager",
   architect: "Architect",
   designer: "Designer",
   "eng-1": "Engineer 1",
   "eng-2": "Engineer 2",
-  qa: "QA",
-  reviewer: "Reviewer",
-  release: "Release",
+  qa: "Inspector",
+  reviewer: "Auditor",
+  release: "Distributor",
 };
 const stages = ["Spec", "Design", "Build", "QA", "Review", "Ship"];
 const lanes = {
@@ -38,7 +38,9 @@ let state,
   cursor = 0,
   timer,
   speed = 1,
-  selectedAgent,
+  reconnectTimer,
+  pendingAttempt,
+  launchError = "",
   loadNumber = 0,
   waitingForRun = false;
 const time = (stamp) =>
@@ -65,11 +67,15 @@ function reset() {
     tasks: new Map(),
     messages: [],
     tools: [],
+    failure: "",
     gates: new Map(),
     ship: null,
     failed: false,
   };
   seen.clear();
+  office.reset();
+  $("ask-history").replaceChildren();
+  $("office-update").textContent = "";
 }
 function apply(event, eventId) {
   if (
@@ -81,7 +87,10 @@ function apply(event, eventId) {
     return;
   if (state.run && state.run !== event.run) reset();
   // SSE reconnects can deliver the same history again.
-  const key = eventId || JSON.stringify(event);
+  const key =
+    event.type === "handoff" && event.data.eventId
+      ? event.run + "/handoff/" + event.data.eventId
+      : eventId || JSON.stringify(event);
   if (seen.has(key)) return;
   seen.add(key);
   const { type, data, ts } = event;
@@ -93,16 +102,39 @@ function apply(event, eventId) {
     state.provider = data.provider;
   switch (type) {
     case "task":
-      if (data.id && Object.hasOwn(lanes, data.status))
+      if (data.id && Object.hasOwn(lanes, data.status)) {
+        const previous = state.tasks.get(data.id);
         state.tasks.set(data.id, data);
+        if (
+          data.status === "done" &&
+          previous?.status !== "done" &&
+          roster[data.owner]
+        ) {
+          const update = {
+            ...event,
+            agent: data.owner,
+            type: "msg",
+            data: { text: "Finished: " + (data.title || data.id) },
+          };
+          state.messages.push(update);
+          return update;
+        }
+      }
       break;
     case "msg":
       state.messages.push(event);
-      if (event.agent === "factory" && data.status === "failed")
+      if (event.agent === "factory" && data.status === "failed") {
         state.failed = true;
+        state.failure = String(
+          data.text || "The factory stopped before finishing.",
+        );
+      }
       break;
     case "tool":
       state.tools.push(event);
+      break;
+    case "handoff":
+      state.messages.push(event);
       break;
     case "gate":
       state.gates.set(String(data.name), data);
@@ -116,6 +148,7 @@ function apply(event, eventId) {
       state.ship = data;
       break;
   }
+  return event;
 }
 function active() {
   if (state.failed) return [];
@@ -182,93 +215,51 @@ function metrics() {
       return dl;
     }),
   );
-  const stage = (task) => {
-    if (task.kind === "holdout") return 1;
-    if (task.kind === "ux" || task.kind === "review") return 4;
-    return stageFor[String(task.role).toLowerCase()] ?? -1;
-  };
-  const busy = tasks.filter((t) => ["claimed", "review"].includes(t.status));
-  const unfinished = tasks.filter((t) => t.status !== "done");
-  // If planning and QA preparation overlap, show the earliest active production stage.
-  const current = busy.length
-    ? Math.min(...busy.map(stage).filter((i) => i >= 0))
-    : unfinished.length
-      ? Math.min(...unfinished.map(stage).filter((i) => i >= 0))
-      : tasks.length
-        ? 5
-        : -1;
-  $("stages").replaceChildren(
-    ...stages.map((name, i) =>
-      el("li", name, i === current ? "current" : i < current ? "past" : ""),
-    ),
+}
+function stageName() {
+  const stagesInProgress = [...state.tasks.values()]
+    .filter((task) => ["claimed", "review"].includes(task.status))
+    .map((task) =>
+      task.kind === "holdout"
+        ? 1
+        : task.kind === "ux"
+          ? 4
+          : stageFor[String(task.role).toLowerCase()],
+    )
+    .filter(Number.isInteger);
+  return stages[Math.min(...stagesInProgress)] ?? "Starting";
+}
+function handoffText(e) {
+  const { from, to, title, taskId } = e.data;
+  return (
+    (roster[from] ?? from) +
+    " passed “" +
+    (title || taskId) +
+    "” to " +
+    (roster[to] ?? to) +
+    "."
   );
 }
-function desks() {
-  const ids = new Set(Object.keys(roster));
-  for (const task of state.tasks.values()) if (task.owner) ids.add(task.owner);
-  const focused = document.activeElement?.dataset.agent;
-  $("floor").replaceChildren(
-    ...[...ids].map((agent, index) => {
-      const task = active().find((t) => t.owner === agent);
-      const message = state.messages.findLast((e) => e.agent === agent);
-      const button = el("button", undefined, "desk" + (task ? " working" : ""));
-      button.dataset.agent = agent;
-      button.setAttribute("aria-label", (roster[agent] ?? agent) + " activity");
-      const canvas = el("canvas");
-      canvas.width = 80;
-      canvas.height = 43;
-      canvas.setAttribute("aria-hidden", "true");
-      drawDesk(canvas, index, Boolean(task));
-      const name = el("strong");
-      name.append(
-        el("i", undefined, "desk-status"),
-        document.createTextNode(roster[agent] ?? agent),
-      );
-      const bubble = el("span", message?.data.text ?? "", "bubble");
-      bubble.title = bubble.textContent;
-      button.append(bubble, canvas, name, el("small", task?.title ?? "Idle"));
-      button.onclick = () => {
-        selectedAgent = agent;
-        detail();
-        $("agent-dialog").showModal();
-      };
-      return button;
-    }),
-  );
-  if (focused) deskFor(focused)?.focus({ preventScroll: true });
+function progressText(text) {
+  const line = String(text || "")
+    .replace(/@[\w-]+/g, (id) => roster[id.slice(1)] ?? id)
+    .replace(/\s+/g, " ")
+    .trim();
+  const sentence = line.match(/^.*?[.!?](?:\s|$)/)?.[0]?.trim() ?? line;
+  return sentence.length <= 100
+    ? sentence
+    : sentence.slice(0, 97).replace(/\s+\S*$/, "") + "…";
 }
-function deskFor(id) {
-  return [...$("floor").querySelectorAll(".desk")].find(
-    (btn) => btn.dataset.agent === id,
-  );
-}
-function animateMessage(event) {
-  if (
-    event?.type !== "msg" ||
-    matchMedia("(prefers-reduced-motion: reduce)").matches
-  )
-    return;
-  const mention = String(event.data.text).match(/@([\w-]+)/)?.[1];
-  const from = deskFor(event.agent),
-    to = deskFor(mention);
-  if (!from || !to || from === to) return;
-  const envelope = el("span", undefined, "handoff");
-  envelope.setAttribute("aria-hidden", "true");
-  const x = from.offsetLeft + from.offsetWidth / 2,
-    y = from.offsetTop + from.offsetHeight / 2;
-  envelope.style.left = x + "px";
-  envelope.style.top = y + "px";
-  $("floor").append(envelope);
-  const dx = to.offsetLeft + to.offsetWidth / 2 - x,
-    dy = to.offsetTop + to.offsetHeight / 2 - y;
-  const animation = envelope.animate(
-    [
-      { transform: "translate(0,0)" },
-      { transform: "translate(" + dx + "px," + dy + "px)" },
-    ],
-    { duration: 650, easing: "ease-in-out" },
-  );
-  animation.onfinish = () => envelope.remove();
+function animateEvent(e) {
+  if (e.type === "handoff") {
+    const { from, to, title, taskId } = e.data;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches)
+      $("office-update").textContent = handoffText(e);
+    else if (roster[from] && roster[to])
+      office.handoff(roster[from], roster[to], title || taskId);
+  } else if (e.type === "msg" && roster[e.agent] && e.data.text) {
+    office.bubble(roster[e.agent], progressText(e.data.text));
+  }
 }
 function entry(e, title, text) {
   const article = el("article", undefined, "entry"),
@@ -283,34 +274,44 @@ function channel() {
   $("post-count").textContent = state.messages.length + " posts";
   list.replaceChildren(
     ...state.messages.map((e) =>
-      entry(e, roster[e.agent] ?? e.agent, e.data.text),
+      e.type === "handoff"
+        ? entry(e, "Handoff", handoffText(e))
+        : entry(
+            e,
+            roster[e.agent] ?? (e.agent === "factory" ? "Factory" : e.agent),
+            e.data.text,
+          ),
     ),
   );
   if (!state.messages.length)
     list.append(el("p", "Agent messages will appear here.", "empty"));
   if (stick) list.scrollTop = list.scrollHeight;
 }
-function detail() {
-  if (!selectedAgent) return;
-  $("agent-title").textContent = roster[selectedAgent] ?? selectedAgent;
-  const task = active().find((t) => t.owner === selectedAgent);
-  const content = $("agent-detail");
-  content.replaceChildren(el("p", task?.title ?? "Idle"));
+function workerDetail() {
+  const who = $("worker-select").value;
+  const task = active().find((t) => t.owner === who);
+  const panel = $("worker-detail");
+  panel.replaceChildren(el("p", task ? task.title : "No current task."));
   for (const [title, events] of [
-    ["Messages", state.messages],
-    ["Tool log", state.tools],
+    ["Updates", state.messages],
+    ["Tool activity", state.tools],
   ]) {
-    content.append(el("h3", title));
-    const rows = events.filter((e) => e.agent === selectedAgent);
-    if (!rows.length) content.append(el("p", "No activity yet.", "empty"));
-    for (const e of rows)
-      content.append(
+    const rows = events.filter(
+      (e) => e.agent === who || (e.type === "handoff" && e.data.from === who),
+    );
+    panel.append(el("h3", title));
+    if (!rows.length) panel.append(el("p", "No activity yet.", "empty"));
+    for (const e of rows) {
+      panel.append(
         entry(
           e,
-          e.data.name ?? roster[selectedAgent] ?? selectedAgent,
-          e.data.text ?? e.data.detail ?? "",
+          e.data.name ?? roster[who],
+          e.type === "handoff"
+            ? handoffText(e)
+            : (e.data.text ?? e.data.detail ?? ""),
         ),
       );
+    }
   }
 }
 function board() {
@@ -334,7 +335,7 @@ function board() {
           el("strong", (task.kind === "bug" ? "Bug · " : "") + task.title),
           el(
             "small",
-            task.owner ? roster[task.owner] ?? task.owner : task.role,
+            task.owner ? (roster[task.owner] ?? task.owner) : task.role,
           ),
         );
         lane.append(card);
@@ -420,7 +421,111 @@ function release() {
     panel.append(table);
   }
 }
-function render(event) {
+function failureReason() {
+  if (!state.failed) return "";
+  if (
+    /browser.*(?:failed to launch|could not (?:start|launch)|launch.*fail)|browserType\.launch|executable doesn't exist|failed to launch.*browser/i.test(
+      state.failure,
+    )
+  )
+    return "The test browser could not start. The browser checks did not run, so their outcome is unknown.";
+  return state.failure.replace(/^Error:\s*/, "");
+}
+function answer(raw) {
+  if (!state.run) return "There are no updates for this run yet.";
+  const question = raw.toLowerCase();
+  const workers = active().map(
+    (t) => (roster[t.owner] ?? t.owner) + " is working on “" + t.title + "”.",
+  );
+  const latest = state.messages.at(-1);
+  const lastPost =
+    latest &&
+    (latest.type === "handoff"
+      ? handoffText(latest)
+      : String(latest.data.text || ""));
+  if (/why|stop|error|fail|wrong|stuck/.test(question) && state.failed)
+    return failureReason();
+  if (
+    /handoff|hand.?off|pass(?:ed|ing)? (?:it|the (?:work|task|folder))|deliver|transfer/.test(
+      question,
+    )
+  ) {
+    const transfer = state.messages.findLast((e) => e.type === "handoff");
+    return transfer
+      ? handoffText(transfer)
+      : "This run has no recorded handoffs yet.";
+  }
+  if (/check|test|pass|verify/.test(question)) {
+    const results = [...state.gates.values()]
+      .filter((g) => Number.isFinite(g.total))
+      .map((g) => g.name + ": " + g.passed + " of " + g.total + " passed.");
+    return (
+      [state.failed ? failureReason() : "", ...results]
+        .filter(Boolean)
+        .join(" ") ||
+      "The factory has not reported test results for this run yet."
+    );
+  }
+  if (/who|working|busy/.test(question))
+    return (
+      workers.join(" ") ||
+      (finished()
+        ? "No one is working on this run now."
+        : "No worker has a claimed task right now.")
+    );
+  if (/brief|building|request|idea/.test(question) && state.idea)
+    return "The brief is “" + state.idea + "”.";
+  if (/status|stage|progress|happen|update|stop|why|done|latest/.test(question))
+    return state.failed
+      ? failureReason()
+      : finished()
+        ? "This run finished. The release details are available in the run record."
+        : workers.join(" ") ||
+          lastPost ||
+          "The factory is waiting for its next update.";
+  const role = Object.entries(roster).find(([, name]) =>
+    question.includes(name.toLowerCase()),
+  );
+  if (role) {
+    const task = active().find((t) => t.owner === role[0]);
+    if (task) return role[1] + " is working on “" + task.title + "”.";
+    const post = state.messages.findLast(
+      (e) => e.agent === role[0] && e.type === "msg",
+    );
+    return post
+      ? role[1] + " last reported: " + post.data.text
+      : role[1] + " has no current task or recorded update.";
+  }
+  return "I can answer from this run’s record. Ask who is working, what the last handoff was, or whether the checks ran.";
+}
+function awaitingSpec() {
+  return (
+    source === "live" &&
+    !finished() &&
+    state.tasks.get("spec")?.status === "review" &&
+    Boolean(state.gates.get("spec-review"))
+  );
+}
+function runControls() {
+  const btn = $("new-run");
+  const running = source === "live" && state.run && !finished();
+  btn.textContent =
+    pendingAttempt || waitingForRun
+      ? "Starting…"
+      : awaitingSpec()
+        ? "Review spec"
+        : running
+          ? stageName()
+          : state.failed && source === "live" && state.idea
+            ? "Retry run"
+            : "Start run";
+  btn.disabled = Boolean(
+    waitingForRun || pendingAttempt || (running && !awaitingSpec()),
+  );
+  $("new-brief").disabled = Boolean(waitingForRun || pendingAttempt);
+  $("run-reason").textContent = launchError || failureReason();
+}
+function render() {
   $("idea").textContent =
     state.idea || (state.run ? "Factory run" : "Waiting for a run");
   $("run-id").textContent = state.run + (state.failed ? " · Run failed" : "");
@@ -429,12 +534,16 @@ function render(event) {
     state.gates.get("spec-review")?.revision,
   );
   metrics();
-  desks();
-  channel();
-  detail();
+  office.setWorkers(
+    active()
+      .map((t) => roster[t.owner])
+      .filter(Boolean),
+  );
+  if ($("channel-dialog").open) channel();
   board();
+  if ($("worker-select").closest("details").open) workerDetail();
   release();
-  animateMessage(event);
+  runControls();
 }
 function pause() {
   clearTimeout(timer);
@@ -464,8 +573,9 @@ function step() {
     return;
   }
   const event = tape[cursor++];
-  apply(event, "replay-" + (cursor - 1));
-  render(event);
+  const update = apply(event, "replay-" + (cursor - 1));
+  render();
+  if (update) animateEvent(update);
   progress();
   if (cursor === tape.length) {
     pause();
@@ -484,38 +594,83 @@ function play() {
   $("play").textContent = "Pause";
   step();
 }
+// Restore the committed prefix without animation, then subscribe immediately after it.
+// An append between these requests is delivered by SSE using the snapshot cursor.
+async function connectLive(gen) {
+  try {
+    const res = await fetch("/replay", { cache: "no-store" });
+    if (!res.ok) throw Error("History unavailable");
+    const events = await res.json();
+    if (gen !== loadNumber) return;
+    const run = events.at(-1)?.run;
+    if (!pendingAttempt || pendingAttempt === run) {
+      if (pendingAttempt === run) pendingAttempt = undefined;
+      events.forEach((e, i) => apply(e, e.run + "/" + (i + 1)));
+    }
+    render();
+    const cursor = run
+      ? "?after=" + encodeURIComponent(run + "/" + events.length)
+      : "";
+    stream = new EventSource("/events" + cursor);
+    stream.onopen = () => {
+      if (gen === loadNumber) $("connection").textContent = "Live engine";
+    };
+    stream.onmessage = ({ data, lastEventId }) => {
+      if (gen !== loadNumber) return;
+      let event;
+      try {
+        event = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (pendingAttempt && pendingAttempt !== event.run) return;
+      if (pendingAttempt === event.run) pendingAttempt = undefined;
+      const update = apply(event, lastEventId);
+      if (!update) return;
+      animateEvent(update);
+      scheduleRender();
+    };
+    stream.onerror = () => {
+      if (gen !== loadNumber) return;
+      stream.close();
+      reconnect(gen);
+    };
+  } catch {
+    if (gen === loadNumber) reconnect(gen);
+  }
+}
+let frame;
+function scheduleRender() {
+  if (!frame)
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      render();
+    });
+}
+function reconnect(gen) {
+  $("connection").textContent = "Reconnecting";
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => connectLive(gen), 1200);
+}
 async function setSource(next) {
   const gen = ++loadNumber;
   stream?.close();
+  clearTimeout(reconnectTimer);
   stream = null;
   pause();
   reset();
   tape = [];
   cursor = 0;
   source = next;
+  if (next !== "live") pendingAttempt = undefined;
+  launchError = "";
   $("source").value = source;
   $("playback").hidden = source === "live";
   progress();
   render();
   if (source === "live") {
     $("connection").textContent = "Connecting";
-    stream = new EventSource("/events");
-    stream.onopen = () => {
-      if (gen === loadNumber) $("connection").textContent = "Live engine";
-    };
-    stream.onmessage = ({ data, lastEventId }) => {
-      if (gen !== loadNumber) return;
-      try {
-        const event = JSON.parse(data);
-        apply(event, lastEventId);
-        render(event);
-      } catch {
-        /* Ignore incomplete events. */
-      }
-    };
-    stream.onerror = () => {
-      if (gen === loadNumber) $("connection").textContent = "Reconnecting";
-    };
+    await connectLive(gen);
     return;
   }
   try {
@@ -547,47 +702,93 @@ $("speed").onclick = () => {
   speed = speed === 4 ? 1 : speed * 2;
   $("speed").textContent = speed + "×";
 };
-$("new-run").onclick = () => {
+function openDialog(id, launcher) {
+  const dialog = $(id);
+  dialog.showModal();
+  dialog.addEventListener("close", () => launcher.focus(), { once: true });
+}
+function openBrief(launcher) {
   $("run-error").textContent = "";
-  $("run-dialog").showModal();
+  openDialog("run-dialog", launcher);
   $("run-idea").focus();
+}
+$("new-brief").onclick = () => openBrief($("new-brief"));
+$("new-run").onclick = () => {
+  if (awaitingSpec()) {
+    $("spec-review").scrollIntoView({ block: "center" });
+    $("spec-approve").focus({ preventScroll: true });
+  } else if (source === "live" && state.failed && state.idea)
+    startRun(state.idea);
+  else openBrief($("new-run"));
+};
+$("channel-open").onclick = () => {
+  openDialog("channel-dialog", $("channel-open"));
+  channel();
+};
+$("ask-open").onclick = () => {
+  openDialog("ask-dialog", $("ask-open"));
+  $("ask-input").focus();
+};
+$("ask-form").onsubmit = (e) => {
+  e.preventDefault();
+  const question = $("ask-input").value.trim();
+  if (!question) return;
+  const history = $("ask-history");
+  history.append(
+    entry({ ts: Date.now() }, "You", question),
+    entry({ ts: Date.now() }, "Scramble", answer(question)),
+  );
+  history.scrollTop = history.scrollHeight;
+  $("ask-input").value = "";
 };
 document
   .querySelectorAll("dialog .close")
   .forEach((btn) => (btn.onclick = () => btn.closest("dialog").close()));
-$("run-form").onsubmit = async (e) => {
+$("run-form").onsubmit = (e) => {
   e.preventDefault();
   const idea = $("run-idea").value.trim();
-  if (waitingForRun) return;
-  if (!idea) {
-    $("run-error").textContent = "Enter an idea to start the run.";
-    return;
-  }
+  if (idea) startRun(idea);
+  else $("run-error").textContent = "Enter a brief to start the run.";
+};
+async function startRun(idea) {
+  if (waitingForRun || pendingAttempt) return;
   waitingForRun = true;
   $("submit-run").disabled = true;
   $("run-error").textContent = "";
+  launchError = "";
+  runControls();
   try {
     const res = await fetch("/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ idea }),
     });
+    const result = await res.json();
     if (!res.ok)
-      throw Error(
-        res.status === 409
-          ? "Another run is active. Check the live engine."
-          : "The engine could not start the run. Check its connection and try again.",
-      );
+      throw Error(result.error || "The factory could not start this run.");
+    pendingAttempt = result.runId;
     $("run-dialog").close();
     $("run-idea").value = "";
     await setSource("live");
   } catch (err) {
-    $("run-error").textContent = err.message;
+    launchError = err.message || "The factory could not start this run.";
+    $("run-error").textContent = launchError;
   } finally {
     waitingForRun = false;
     $("submit-run").disabled = false;
+    runControls();
   }
-};
+}
+$("worker-select").replaceChildren(
+  ...Object.entries(roster).map(([id, label]) => new Option(label, id)),
+);
+$("worker-select").onchange = workerDetail;
+$("worker-select")
+  .closest("details")
+  .addEventListener("toggle", () => {
+    if ($("worker-select").closest("details").open) workerDetail();
+  });
+office.mount($("office-canvas"));
 setInterval(() => {
   if (source === "live" && state.start !== null && !finished())
     $("metrics").querySelector("dd").textContent = elapsed();

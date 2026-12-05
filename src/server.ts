@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { ZodError } from "zod";
 import { decideReview, readReview, ReviewConflict } from "./spec-review.js";
+import { makeEmitter } from "./events.js";
 import { previews } from "./preview.js";
 
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}$/;
@@ -85,18 +86,30 @@ export function createDashboard(
       new Date().toISOString().replace(/[:.]/g, "-") +
       "-" +
       randomUUID().slice(0, 8);
+    const dir = path.join(root, run);
+    const brief = idea.trim();
     active = run;
     Promise.resolve()
-      .then(() =>
-        startRun({ idea: idea.trim(), run, dir: path.join(root, run) }),
-      )
-      .catch((error) =>
-        console.error(
-          "Factory run failed:",
-          run,
-          error instanceof Error ? error.message : error,
-        ),
-      )
+      .then(() => startRun({ idea: brief, run, dir }))
+      .catch((error) => {
+        const text = error instanceof Error ? error.message : String(error);
+        console.error("Factory run failed:", run, text);
+        // Initialization can fail before the engine enters its scheduler.
+        // Journal that failure too so retry works even after a page refresh.
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+          const log = path.join(dir, "events.jsonl");
+          const events = fs.existsSync(log) ? records(log) : [];
+          const last = events.at(-1) as { data?: { status?: string } } | undefined;
+          if (last?.data?.status !== "failed") {
+            const emit = makeEmitter(dir, run);
+            if (!events.length) emit("factory", "Factory", "msg", { idea: brief, text: brief });
+            emit("factory", "Factory", "msg", { status: "failed", text });
+          }
+        } catch (journalError) {
+          console.error("Cannot record factory failure:", journalError);
+        }
+      })
       .finally(() => {
         active = undefined;
       });
@@ -142,7 +155,8 @@ export function createDashboard(
       Connection: "keep-alive",
     });
     res.flushHeaders();
-    const [previousId, offset] = (req.get("last-event-id") || "").split("/");
+    const after = typeof req.query.after === "string" ? req.query.after : "";
+    const [previousId, offset] = (req.get("last-event-id") || after).split("/");
     let id = previousId;
     let count = Number(offset) || 0;
     let modified = -1;

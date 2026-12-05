@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -16,7 +17,7 @@ export type FactoryEvent = {
   agent: string;
   role: Role | "Factory";
   ts: string;
-  type: "task" | "msg" | "tool" | "gate" | "cost" | "ship";
+  type: "task" | "msg" | "tool" | "gate" | "cost" | "ship" | "handoff";
   data: Record<string, unknown>;
 };
 export type Emit = (
@@ -37,7 +38,7 @@ export function makeEmitter(
       agent,
       role,
       type,
-      data,
+      data: type === "handoff" ? { ...data, eventId: randomUUID() } : data,
       ts: new Date().toISOString(),
     };
     fs.appendFileSync(

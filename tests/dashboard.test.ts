@@ -19,9 +19,12 @@ test("dashboard serves recorded runs, resumes SSE, and restricts preview files a
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
   t.after(() => finish());
+  const launches: string[] = [];
   const app = createDashboard(
     dir,
     async ({ idea }) => {
+      launches.push(idea);
+      if (idea === "retry this brief") throw Error("Browser failed to launch");
       assert.equal(idea, "notes");
       await done;
     },
@@ -49,7 +52,7 @@ test("dashboard serves recorded runs, resumes SSE, and restricts preview files a
             callback();
             if (
               output.includes("\r\n\r\n") &&
-              (route !== "/events" || output.includes("data:"))
+              (!route.startsWith("/events") || output.includes("data:"))
             ) {
               setImmediate(() => {
                 socket.destroy();
@@ -88,6 +91,9 @@ test("dashboard serves recorded runs, resumes SSE, and restricts preview files a
   });
   assert.match(stream.output, /id: one\/2\ndata: \{"n":2\}/);
   assert.doesNotMatch(stream.output, /one\/1/);
+  const initialCursor = await request("/events?after=one%2F1");
+  assert.match(initialCursor.output, /id: one\/2/);
+  assert.doesNotMatch(initialCursor.output, /id: one\/1/);
   const redirect = await request("/preview/one/");
   assert.equal(redirect.status, 307);
   const preview = redirect.output.match(
@@ -112,4 +118,17 @@ test("dashboard serves recorded runs, resumes SSE, and restricts preview files a
   assert.equal((await start("  ")).status, 400);
   assert.equal((await start("  notes  ")).status, 202);
   assert.equal((await start("notes")).status, 409);
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  const failed = await start("retry this brief");
+  assert.equal(failed.status, 202);
+  const initial = JSON.parse(failed.output.split("\r\n\r\n")[1]).runId;
+  const failedReplay = await request("/replay");
+  assert.match(failedReplay.output, /"idea":"retry this brief"/);
+  assert.match(failedReplay.output, /"status":"failed","text":"Browser failed to launch"/);
+  const retried = await start("retry this brief");
+  assert.equal(retried.status, 202);
+  const next = JSON.parse(retried.output.split("\r\n\r\n")[1]).runId;
+  assert.notEqual(initial, next);
+  assert.deepEqual(launches, ["notes", "retry this brief", "retry this brief"]);
 });

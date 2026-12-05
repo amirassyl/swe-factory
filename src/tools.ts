@@ -192,7 +192,7 @@ export function taskTools(a: Assignment) {
             kind: feature ? "feature" : "bug",
             deps: feature ? ["architecture", "design"] : [],
             files,
-          });
+          }, actor);
           board.depend(feature ? board.require("qa") : task, next);
           made.push(next);
           return ok(next);

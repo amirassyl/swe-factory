@@ -22,6 +22,9 @@ export type Draft = Pick<
 export type Actor = { name: string; role: Role };
 export class Board {
   tasks = new Map<string, Task>();
+  private readonly assignedBy = new Map<string, Actor>();
+  private readonly completions = new Map<string, number>();
+  private readonly deliveries = new Set<string>();
   messages: { agent: string; role: Role; text: string }[] = [];
   constructor(
     readonly dir: string,
@@ -36,7 +39,7 @@ export class Board {
     fs.renameSync(file + ".tmp", file);
     this.emit(task.owner ?? task.role, task.role, "task", { ...task });
   }
-  create(draft: Draft) {
+  create(draft: Draft, assignedBy?: Actor) {
     if (
       this.tasks.size >= 64 ||
       this.tasks.has(draft.id) ||
@@ -45,6 +48,7 @@ export class Board {
       throw Error("Invalid task, dependency, or task limit");
     const task: Task = { ...draft, status: "todo", owner: null, artifacts: [] };
     this.tasks.set(task.id, task);
+    if (assignedBy) this.assignedBy.set(task.id, assignedBy);
     this.save(task);
     return task;
   }
@@ -70,10 +74,35 @@ export class Board {
       task.status = "claimed";
       task.owner = actor.name;
       this.save(task);
+      const assigner = this.assignedBy.get(task.id);
+      if (assigner) {
+        this.handoff(assigner.name, actor, task, task);
+      } else {
+        for (const id of task.deps) {
+          const source = this.require(id);
+          if (source.owner) this.handoff(source.owner, actor, source, task);
+        }
+      }
     }
     return task;
   }
+  private handoff(from: string, to: Actor, source: Task, destination: Task) {
+    if (from === to.name) return;
+    // A gate may claim the same prerequisites again after a repair. Only new
+    // work (or delivery to a different recipient) needs another transfer.
+    const key = JSON.stringify([
+      from, to.name, source.id, destination.id, this.completions.get(source.id) ?? 0,
+    ]);
+    if (this.deliveries.has(key)) return;
+    this.deliveries.add(key);
+    this.emit(to.name, to.role, "handoff", {
+      from, to: to.name, taskId: source.id, title: source.title,
+      destinationTaskId: destination.id,
+    });
+  }
   status(task: Task, status: Status) {
+    if (status === "done" && task.status !== status)
+      this.completions.set(task.id, (this.completions.get(task.id) ?? 0) + 1);
     task.status = status;
     this.save(task);
   }

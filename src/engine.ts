@@ -169,7 +169,7 @@ export async function runFactory(
         kind: "bug",
         files,
         deps: [],
-      });
+      }, actor);
       board.depend(task, bug);
       board.post(qa, "@eng-1 @eng-2 " + title);
     }
