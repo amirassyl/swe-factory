@@ -1506,3 +1506,62 @@ dialog .close:focus-visible {
 #new-run.preview {
   min-width: 14em;
 }
+
+/* Worker activity: three labelled groups with even spacing between them. */
+#worker-detail {
+  display: grid;
+  gap: var(--s-5);
+  max-height: 360px;
+  margin-block: 0 var(--s-6);
+}
+.worker-group h3 {
+  margin: 0 0 var(--s-2);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+.worker-group > p {
+  margin: 0;
+  font: var(--small);
+}
+.worker-group .empty {
+  padding: 0;
+  color: rgba(255, 255, 255, 0.6);
+}
+.worker-group .entry:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+.worker-group .entry {
+  padding-block: var(--s-3);
+}
+/* Rules mark the sections; rows inside a section are separated by space only. */
+#worker-detail {
+  gap: 0;
+}
+.worker-group {
+  padding-block: var(--s-4);
+}
+.worker-group:first-child {
+  padding-top: 0;
+}
+.worker-group + .worker-group {
+  border-top: 1px solid var(--line);
+}
+.worker-group h3 {
+  margin-bottom: var(--s-1);
+}
+.worker-group .entry,
+.worker-group .entry:first-of-type {
+  border-top: 0;
+  padding-block: 0;
+}
+.worker-group h3 + .entry {
+  margin-top: var(--s-2);
+}
+.worker-group .entry + .entry {
+  margin-top: var(--s-3);
+}

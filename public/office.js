@@ -734,7 +734,9 @@
       lengths,
       total,
       start: t,
-      travel: Math.max(1100, total * 115),
+      // A replay walks quickly so each handoff fits between its events.
+      travel: event.quick ? Math.max(350, total * 40) : Math.max(1100, total * 115),
+      pause: event.quick ? 200 : 850,
       transferred: false,
     };
   }
@@ -743,7 +745,7 @@
     if (!current) return;
     const d = current,
       elapsed = t - d.start,
-      pause = 850;
+      pause = d.pause;
     if (elapsed >= d.travel && !d.transferred) {
       d.transferred = true;
       if (d.text) showBubble(d.from, d.text, t);
@@ -1099,7 +1101,7 @@
       showBubble(station(role), text, performance.now());
       refresh();
     },
-    handoff(from, to, text) {
+    handoff(from, to, text, quick = false) {
       const sender = station(from),
         recipient = station(to);
       if (!sender || !recipient || sender === recipient) return;
@@ -1109,7 +1111,7 @@
           sender.name + " → " + recipient.name + " · " + text,
           performance.now(),
         );
-      else deliveries.push({ from: sender, to: recipient, text });
+      else deliveries.push({ from: sender, to: recipient, text, quick });
       refresh();
     },
     tag(name) {

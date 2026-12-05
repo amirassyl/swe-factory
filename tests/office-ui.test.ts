@@ -115,7 +115,7 @@ test(
     append(run, "eng-1", "handoff", liveTransfer);
     await expect
       .poll(deliveries)
-      .toEqual([["Architect", "Engineer 1", "Build editor"]]);
+      .toEqual([["Architect", "Engineer 1", "Build editor", false]]);
     await page.emulateMedia({ reducedMotion: "reduce" });
     append(run, "eng-2", "handoff", {
       ...liveTransfer,

@@ -1,4 +1,4 @@
-import { demoEvents, demoStart } from "./demo.js";
+import { demoEvents } from "./demo.js";
 import { selectSpecReview, specApproved } from "./spec-review.js";
 const office = window.OfficeScene;
 
@@ -400,7 +400,7 @@ function animateEvent(e) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches)
       $("office-update").textContent = handoffText(e);
     else if (roster[from] && roster[to])
-      office.handoff(roster[from], roster[to], title || taskId);
+      office.handoff(roster[from], roster[to], title || taskId, source !== "live");
   } else if (e.type === "msg" && roster[e.agent] && e.data.text) {
     office.bubble(roster[e.agent], progressText(e.data.text));
   }
@@ -435,7 +435,16 @@ function workerDetail() {
   const who = $("worker-select").value;
   const task = active().find((t) => t.owner === who);
   const panel = $("worker-detail");
-  panel.replaceChildren(el("p", task ? task.title : "No current task."));
+  const group = (title) => {
+    const section = el("section", undefined, "worker-group");
+    section.append(el("h3", title));
+    panel.append(section);
+    return section;
+  };
+  panel.replaceChildren();
+  group("Current task").append(
+    el("p", task ? task.title : "No current task.", task ? "" : "empty"),
+  );
   for (const [title, events] of [
     ["Updates", state.messages],
     ["Tool activity", state.tools],
@@ -443,10 +452,10 @@ function workerDetail() {
     const rows = events.filter(
       (e) => e.agent === who || (e.type === "handoff" && e.data.from === who),
     );
-    panel.append(el("h3", title));
-    if (!rows.length) panel.append(el("p", "No activity yet.", "empty"));
+    const section = group(title);
+    if (!rows.length) section.append(el("p", "No activity yet.", "empty"));
     for (const e of rows) {
-      panel.append(
+      section.append(
         entry(
           e,
           e.data.name ?? roster[who],
@@ -665,7 +674,9 @@ function runControls() {
   // After a launch the dock button opens the result, at the same width as
   // the "I want to build a new project" button it replaces.
   btn.classList.toggle("preview", Boolean(preview));
-  btn.textContent = preview
+  // Only touch the label, and only when it changes: replacing the button's
+  // children on every render tore down its hover animation mid-interaction.
+  const label = preview
     ? "Open preview"
     : pendingAttempt || waitingForRun
       ? "Starting…"
@@ -676,6 +687,8 @@ function runControls() {
           : state.failed && source === "live" && state.idea
             ? "Retry run"
             : "I want to build a new project";
+  const target = btn.querySelector(":scope > .px-label") ?? btn;
+  if (target.textContent !== label) target.textContent = label;
   btn.disabled = Boolean(
     waitingForRun || pendingAttempt || (running && !awaitingSpec()),
   );
@@ -878,7 +891,9 @@ async function setSource(next) {
         : tape.length
           ? "Last run"
           : "No saved run";
-    seek(next === "demo" ? demoStart : 0);
+    seek(0);
+    // The demo plays itself so visitors see the team hand work along.
+    if (next === "demo") play();
   } catch {
     if (gen === loadNumber) $("connection").textContent = "Replay unavailable";
   }
