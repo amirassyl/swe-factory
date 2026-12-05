@@ -5,9 +5,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ZodError } from "zod";
-import { decideReview, readReview, ReviewConflict } from "./spec-review.js";
+import { decideReview, readReview, reviewOrphaned, ReviewConflict } from "./spec-review.js";
 import { makeEmitter } from "./events.js";
 import { previews } from "./preview.js";
+import type { Turn } from "./ask.js";
 
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}$/;
 type StartRun = (options: {
@@ -53,6 +54,10 @@ export function createDashboard(
   publicDir = path.resolve("public"),
   openWorker = async (dir: string) =>
     (await import("./worker.js")).openWorker(dir),
+  ask = async (dir: string | undefined, question: string, history: Turn[], signal: AbortSignal) => {
+    const { askCodex, askPrompt, runContext } = await import("./ask.js");
+    return askCodex(askPrompt(dir ? runContext(dir) : "", question, history), signal);
+  },
 ) {
   const app = express();
   let active: string | undefined;
@@ -125,8 +130,21 @@ export function createDashboard(
     res.set("Cache-Control", "no-store");
     next();
   });
-  reviewRoute.get((_req, res) => {
-    res.json({ review: readReview(res.locals.runDir) });
+  reviewRoute.get((req, res) => {
+    const dir = res.locals.runDir;
+    // A run waiting for review dies with its process. Journal that, so the
+    // dashboard offers Retry run instead of a Review spec button that does nothing.
+    if (req.params.id !== active && reviewOrphaned(dir)) {
+      const log = path.join(dir, "events.jsonl");
+      const events = fs.existsSync(log) ? records(log) : [];
+      const last = events.at(-1) as { data?: { status?: string } } | undefined;
+      if (last?.data?.status !== "failed")
+        makeEmitter(dir, req.params.id)("factory", "Factory", "msg", {
+          status: "failed",
+          text: "The run stopped while waiting for spec review because the Scramble server restarted. Retry run to start again.",
+        });
+    }
+    res.json({ review: readReview(dir) });
   });
   reviewRoute.post(express.json({ limit: "64kb" }), (req, res) => {
     const origin = req.get("origin");
@@ -142,6 +160,37 @@ export function createDashboard(
       if (error instanceof ZodError)
         return res.status(400).json({ error: "Choose a draft and a decision. For revisions, enter 1–8,000 characters of feedback." });
       throw error;
+    }
+  });
+  app.post("/api/ask", express.json({ limit: "64kb" }), async (req, res) => {
+    const origin = req.get("origin");
+    if (origin && origin !== "http://" + req.get("host"))
+      return res.sendStatus(403);
+    if (!req.is("application/json")) return res.sendStatus(415);
+    const question = req.body?.question;
+    if (typeof question !== "string" || !question.trim() || question.length > 4000)
+      return res.status(400).json({ error: "Ask a question under 4,000 characters." });
+    const history: Turn[] = (Array.isArray(req.body?.history) ? req.body.history : [])
+      .filter((t: any) => (t?.role === "user" || t?.role === "assistant") && typeof t.text === "string")
+      .slice(-10)
+      .map((t: Turn) => ({ role: t.role, text: t.text.slice(0, 2000) }));
+    const id = req.body?.run;
+    const dir =
+      typeof id === "string" && safeId.test(id) &&
+      fs.lstatSync(path.join(root, id), { throwIfNoEntry: false })?.isDirectory()
+        ? path.join(root, id)
+        : latestLog(root) && path.join(root, latestLog(root)!.id);
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
+    try {
+      const answer = await ask(dir || undefined, question.trim(), history, signal);
+      res.set("Cache-Control", "no-store").json({ answer });
+    } catch (error) {
+      if (res.headersSent || controller.signal.aborted) return;
+      const text = error instanceof Error ? error.message : String(error);
+      console.error("Ask failed:", text);
+      res.status(502).json({ error: text.slice(0, 400) });
     }
   });
   app.get("/replay", (_req, res) => {

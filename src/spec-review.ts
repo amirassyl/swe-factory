@@ -67,6 +67,19 @@ export function readReview(dir: string) {
   return { ...details, status: decision?.action ?? ("pending" as const) };
 }
 
+// True when a draft is still undecided but the run that wrote it has exited,
+// for example because the dashboard process restarted.
+export function reviewOrphaned(dir: string) {
+  const draft = read<SpecDraft & { ownerPid: number }>(draftPath(dir));
+  if (!draft || read<Decision>(decisionPath(dir, draft.revision))) return false;
+  try {
+    process.kill(draft.ownerPid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
 export function decideReview(dir: string, input: unknown) {
   const decision = decisionSchema.parse(input);
   const current = readReview(dir);
