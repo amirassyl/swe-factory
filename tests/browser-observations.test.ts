@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { checkApp, scenario } from "../src/gates.js";
+
+async function runFixture(html: string, steps: unknown[], options = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "factory-observations-"));
+  try {
+    await mkdir(path.join(dir, "public"));
+    await writeFile(path.join(dir, "public/index.html"), html);
+    const journey = scenario.parse({ criterion: "AC-1", title: "Browser observation", steps, ...options });
+    const [result] = await checkApp(dir, [journey], AbortSignal.timeout(20000));
+    return result;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("sameDocument distinguishes an in-page update from a same-URL reload", async () => {
+  const steps = [{ action: "click", selector: "button" }, { action: "sameDocument" }];
+  const good = await runFixture('<button onclick="this.textContent=1">Add</button>', steps);
+  assert.equal(good.passed, true, good.detail);
+  const broken = await runFixture('<button onclick="location.reload()">Add</button>', steps);
+  assert.equal(broken.failedStep?.action.action, "sameDocument");
+  assert.match(broken.detail ?? "", /Received.*2/);
+});

@@ -85,13 +85,19 @@ export async function openAppPage(
       });
     });
     const page = await context.newPage();
+    const protocol = await context.newCDPSession(page);
+    let documents = 0;
+    protocol.on("Page.frameNavigated", ({ frame }) => {
+      if (!frame.parentId) documents++;
+    });
+    await protocol.send("Page.enable");
     page.setDefaultTimeout(3000);
     const response = await page.goto("http://factory.test/", {
       waitUntil: "domcontentloaded",
     });
     if (!response?.ok())
       throw Error("App entry failed to load: " + (response ? "HTTP " + response.status() : "no response"));
-    return { page, close };
+    return { page, close, documentCount: () => documents };
   } catch (error) {
     await close();
     throw error;

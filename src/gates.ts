@@ -24,6 +24,7 @@ const stepSchema = z.discriminatedUnion("action", [
     selector: z.string(),
     key: z.string(),
   }),
+  z.object({ action: z.literal("sameDocument") }),
   z.object({ action: z.literal("reload") }),
   z.object({ action: z.literal("visible"), selector: z.string() }),
   z.object({
@@ -38,7 +39,7 @@ const stepSchema = z.discriminatedUnion("action", [
   }),
 ]);
 function isAssertion(step: z.infer<typeof stepSchema>) {
-  return ["text", "visible", "count", "unit"].includes(step.action);
+  return ["text", "visible", "count", "unit", "sameDocument"].includes(step.action);
 }
 export const scenario = z
   .object({
@@ -198,6 +199,10 @@ export async function checkApp(
               },
             );
             expect(result).toEqual(s.expected);
+            continue;
+          }
+          if (s.action === "sameDocument") {
+            expect(session.documentCount(), "main documents since entry").toBe(1);
             continue;
           }
           const locator = page.locator(s.selector);
