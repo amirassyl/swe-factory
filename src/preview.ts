@@ -81,7 +81,15 @@ export function previews(root: string, openWorker: OpenWorker) {
       try {
         const worker = await session.worker;
         const headers = new Headers();
-        for (const name of ["content-type", "accept", "authorization"]) {
+        for (const name of [
+          "content-type",
+          "accept",
+          "authorization",
+          "cookie",
+          "if-none-match",
+          "if-modified-since",
+          "if-match",
+        ]) {
           const value = req.get(name);
           if (value) headers.set(name, value);
         }
@@ -94,6 +102,27 @@ export function previews(root: string, openWorker: OpenWorker) {
           },
         );
         const response = await worker.fetch(request);
+        const location = response.headers.get("location");
+        if (location) {
+          const target = new URL(location, request.url);
+          if (target.origin !== new URL(request.url).origin)
+            return res.sendStatus(502);
+          res.set(
+            "location",
+            "http://" +
+              req.get("host") +
+              target.pathname +
+              target.search +
+              target.hash,
+          );
+        }
+        for (const name of ["etag", "last-modified", "cache-control", "vary"]) {
+          const value = response.headers.get(name);
+          if (value) res.set(name, value);
+        }
+        for (const cookie of response.headers.getSetCookie()) {
+          if (!/;\s*domain\s*=/i.test(cookie)) res.append("set-cookie", cookie);
+        }
         res
           .status(response.status)
           .type(
