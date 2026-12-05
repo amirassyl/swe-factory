@@ -4,6 +4,7 @@
   "description": "An agent team that plans, builds, checks and ships web apps",
   "scripts": {
     "factory": "node --import tsx src/cli.ts",
+    "dev": "node --import tsx --watch src/server.ts",
     "dashboard": "node --import tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts"
