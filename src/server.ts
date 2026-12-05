@@ -15,13 +15,20 @@ type StartRun = (options: {
 
 function latestLog(root: string) {
   if (!fs.existsSync(root)) return;
-  let latest: { id: string; file: string; modified: number } | undefined;
+  let latest:
+    | { id: string; file: string; started: number; modified: number }
+    | undefined;
   for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
     if (!dir.isDirectory() || !safeId.test(dir.name)) continue;
     const file = path.join(root, dir.name, "events.jsonl");
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (stat?.isFile() && (!latest || stat.mtimeMs > latest.modified)) {
-      latest = { id: dir.name, file, modified: stat.mtimeMs };
+    if (stat?.isFile() && (!latest || stat.birthtimeMs > latest.started)) {
+      latest = {
+        id: dir.name,
+        file,
+        started: stat.birthtimeMs,
+        modified: stat.mtimeMs,
+      };
     }
   }
   return latest;
