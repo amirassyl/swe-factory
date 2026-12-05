@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { previews } from './preview.js';
+
 const safeId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}$/;
 type StartRun = (options: { idea: string; run: string; dir: string }) => Promise<unknown>;
 
@@ -28,14 +30,16 @@ function records(file: string): unknown[] {
     .map(line => JSON.parse(line));
 }
 
-export function createDashboard(root: string, startRun: StartRun, publicDir = path.resolve('public')) {
+export function createDashboard(root: string, startRun: StartRun, publicDir = path.resolve('public'),
+  openWorker = async (dir: string) => (await import('./worker.js')).openWorker(dir)) {
   const app = express();
   let active: string | undefined;
   app.disable('x-powered-by');
   app.use((req, res, next) => {
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(req.hostname)) return res.sendStatus(403);
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(req.hostname) && !/^app-[0-9a-f]{32}\.localhost$/.test(req.hostname)) return res.sendStatus(403);
     next();
   });
+  app.use(previews(root, openWorker));
   app.post('/run', express.json({ limit: '32kb' }), (req, res) => {
     const origin = req.get('origin');
     if (origin && origin !== 'http://' + req.get('host')) return res.sendStatus(403);
@@ -81,24 +85,6 @@ export function createDashboard(root: string, startRun: StartRun, publicDir = pa
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15000);
     res.on('close', () => { clearInterval(poll); clearInterval(heartbeat); });
     tick();
-  });
-  app.use('/preview/:run', (req, res) => {
-    const id = req.params.run;
-    if (!safeId.test(id)) return res.sendStatus(404);
-    const assets = path.join(root, id, 'app/public');
-    const relative = decodeURIComponent(req.path).replace(/^\/+/, '') || 'index.html';
-    if (relative.split('/').some(part => part.startsWith('.'))) return res.sendStatus(404);
-    try {
-      const file = fs.realpathSync(path.join(assets, relative));
-      const canonicalAssets = path.join(fs.realpathSync(root), id, 'app/public');
-      if (!file.startsWith(canonicalAssets + path.sep) || !fs.statSync(file).isFile()) return res.sendStatus(404);
-      res.set({
-        'Content-Security-Policy': "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'self'",
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer',
-        'Access-Control-Allow-Origin': '*',
-      }).sendFile(file);
-    } catch { res.sendStatus(404); }
   });
   app.use(express.static(publicDir));
   return app;

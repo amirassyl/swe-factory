@@ -21,7 +21,10 @@ test('dashboard serves recorded runs, resumes SSE, and restricts preview files a
   const app = createDashboard(dir, async ({ idea }) => {
     assert.equal(idea, 'notes');
     await done.promise;
-  });
+  }, undefined, async () => ({
+    fetch: async (req: Request) => Response.json({ path: new URL(req.url).pathname }),
+    close: async () => {},
+  }));
   const server = http.createServer(app);
   // Exercise Node's HTTP parser and Express over an in-memory socket.
   function request(route: string, body?: object, extraHeaders: Record<string,string> = {}) {
@@ -57,10 +60,16 @@ test('dashboard serves recorded runs, resumes SSE, and restricts preview files a
   const stream = await request('/events', undefined, { 'Last-Event-ID': 'one/1' });
   assert.match(stream.output, /id: one\/2\ndata: \{"n":2\}/);
   assert.doesNotMatch(stream.output, /one\/1/);
-  const page = await request('/preview/one/');
-  assert.match(page.output, /sandbox allow-scripts/);
+  const redirect = await request('/preview/one/');
+  assert.equal(redirect.status, 307);
+  const preview = redirect.output.match(/Location: http:\/\/(app-[0-9a-f]+\.localhost)\//i)![1];
+  const page = await request('/', undefined, { Host: preview });
+  assert.match(page.output, /frame-ancestors/);
   assert.match(page.output, /<h1>Notes<\/h1>/);
-  assert.equal((await request('/preview/one/leak')).status, 404);
+  assert.equal((await request('/leak', undefined, { Host: preview })).status, 404);
+  const api = await request('/api/check', undefined, { Host: preview });
+  assert.match(api.output, /"path":"\/api\/check"/);
+  assert.equal((await request('/run', { idea: 'notes' }, { Host: preview })).status, 405);
   const start = (idea: unknown, origin = 'http://127.0.0.1') => request('/run', { idea }, { Origin: origin });
   assert.equal((await start('notes', 'https://foreign.example')).status, 403);
   assert.equal((await start('  ')).status, 400);
