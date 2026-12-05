@@ -86,9 +86,11 @@ export async function openAppPage(
     });
     const page = await context.newPage();
     page.setDefaultTimeout(3000);
-    await page.goto("http://factory.test/", {
+    const response = await page.goto("http://factory.test/", {
       waitUntil: "domcontentloaded",
     });
+    if (!response?.ok())
+      throw Error("App entry failed to load: " + (response ? "HTTP " + response.status() : "no response"));
     return { page, close };
   } catch (error) {
     await close();

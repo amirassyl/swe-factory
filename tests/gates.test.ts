@@ -142,3 +142,15 @@ test("a broken confirmation fails its own outcome while cancellation passes", as
     ],
   );
 });
+
+test("an empty-state assertion cannot pass on a missing entry page", async (t) => {
+  const app = await mkdtemp(path.join(os.tmpdir(), "factory-missing-entry-"));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  await mkdir(path.join(app, "public"));
+  const [result] = await checkApp(app, [{
+    criterion: "AC-1", title: "Starts empty",
+    steps: [{ action: "count", selector: ".entry", value: 0 }],
+  }], AbortSignal.timeout(20000));
+  assert.equal(result.passed, false);
+  assert.match(result.detail ?? "", /HTTP 404/);
+});
