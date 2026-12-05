@@ -141,6 +141,35 @@ export function parseHoldout(criteriaInput: unknown, testsInput: unknown) {
   }
   return tests;
 }
+// Playwright's :text(), :text-is() and :text-matches() select only the innermost
+// element holding the text, so "#panel:text-matches('start')" never matches a
+// panel whose words sit in a child <p>. Test writers mean "this element contains
+// the text", so a text pseudo-class attached to another selector is read as a
+// hasText filter on that element.
+const TEXT_PSEUDO =
+  /^(.*[^\s>+~,(]):(text|text-is|text-matches)\((["'])((?:\\.|(?!\3).)*)\3(?:\s*,\s*(["'])([a-z]*)\5)?\)$/s;
+function escapeRegExp(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+export function textFilter(selector: string) {
+  const match = TEXT_PSEUDO.exec(selector.trim());
+  if (!match) return undefined;
+  const [, base, kind, , raw, , flags = ""] = match;
+  const value = raw.replace(/\\(.)/g, "$1");
+  const hasText =
+    kind === "text-matches"
+      ? new RegExp(value, flags)
+      : kind === "text-is"
+        ? new RegExp("^\\s*" + escapeRegExp(value) + "\\s*$")
+        : new RegExp(escapeRegExp(value), "i");
+  return { base, hasText };
+}
+function locate(page: import("@playwright/test").Page, selector: string) {
+  const filter = textFilter(selector);
+  return filter
+    ? page.locator(filter.base).filter({ hasText: filter.hasText })
+    : page.locator(selector);
+}
 export function validateHoldout(app: string, dir: string) {
   return parseHoldout(
     readJson(path.join(app, "criteria.json")),
@@ -219,7 +248,7 @@ export async function checkApp(
             expect(session.documentCount(), "main documents since entry").toBe(1);
             continue;
           }
-          const locator = page.locator(s.selector);
+          const locator = locate(page, s.selector);
           if (s.action === "click") await locator.click();
           if (s.action === "fill") await locator.fill(s.value);
           if (s.action === "press") await locator.press(s.key);

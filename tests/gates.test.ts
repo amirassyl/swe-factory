@@ -38,6 +38,30 @@ test("text assertions read edited field values and ordinary page text", async (t
   assert.equal(result.passed, true, result.detail);
 });
 
+test("text pseudo-classes on a container match text held by its children", async (t) => {
+  const app = await mkdtemp(path.join(os.tmpdir(), "factory-text-"));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  await mkdir(path.join(app, "public"));
+  await writeFile(
+    path.join(app, "public/index.html"),
+    '<section id="empty-state"><h2>Your journal starts here</h2><p>Write your first entry.</p></section>',
+  );
+  const results = await checkApp(
+    app,
+    [
+      ["#empty-state:text-matches('first|write|begin|start','i')", "visible"],
+      ['#empty-state:text("first entry")', "visible"],
+      ['#empty-state:text-matches("nothing here")', "absent"],
+    ].map(([selector, expect], i) => ({
+      criterion: "AC-" + (i + 1),
+      title: selector,
+      steps: [{ action: "count" as const, selector, value: expect === "visible" ? 1 : 0 }],
+    })),
+    AbortSignal.timeout(20000),
+  );
+  for (const r of results) assert.equal(r.passed, true, r.title + ": " + r.detail);
+});
+
 test("approved outcomes require distinct holdout evidence for confirmed and canceled deletion", () => {
   const cancel = "Cancel keeps both notes";
   const confirm = "Confirm removes only the selected note";
