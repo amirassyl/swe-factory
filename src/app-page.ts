@@ -16,6 +16,11 @@ const mime: Record<string, string> = {
 };
 
 // Each journey gets independent browser storage and ephemeral Worker KV.
+// Chromium's own sandbox isolates generated apps from the machine. Hosted
+// containers often lack the kernel features it needs; there the container is
+// the boundary, so FACTORY_CHROMIUM_SANDBOX=0 turns it off.
+export const chromiumSandbox = process.env.FACTORY_CHROMIUM_SANDBOX !== "0";
+
 export async function openAppPage(
   browser: Browser,
   app: string,

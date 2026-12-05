@@ -1001,6 +1001,8 @@ async function startRun(idea) {
   launchError = "";
   runControls();
   try {
+    if (staticSite)
+      throw Error("This is a demo. Run Scramble locally to build your own app.");
     const res = await fetch("/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1039,5 +1041,13 @@ setInterval(() => {
   if (source === "live" && state.start !== null && !finished())
     $("metrics").querySelector("dd").textContent = elapsed();
 }, 1000);
-setSource(new URLSearchParams(location.search).has("demo") ? "demo" : "live");
+// A static host (no Scramble server) can only play the demo run.
+const staticSite = !(await fetch("/healthz", { cache: "no-store" })
+  .then((r) => r.ok)
+  .catch(() => false));
+if (staticSite)
+  $("source").querySelectorAll("option:not([value=demo])").forEach((o) => o.remove());
+setSource(
+  staticSite || new URLSearchParams(location.search).has("demo") ? "demo" : "live",
+);
 addEventListener("spec-status", () => render());

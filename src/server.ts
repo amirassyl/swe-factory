@@ -1,5 +1,5 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -94,6 +94,27 @@ export function createDashboard(
   const app = express();
   let active: string | undefined;
   app.disable("x-powered-by");
+  // Hosting probe, answered before the password check.
+  app.get("/healthz", (_req, res) => {
+    res.type("text").send("ok");
+  });
+  // On a public host, every page and API needs the shared password: anyone
+  // with the dashboard can start runs on your Codex plan.
+  const password = process.env.SCRAMBLE_PASSWORD;
+  if (password) {
+    const expected = Buffer.from(password);
+    app.use((req, res, next) => {
+      const [scheme, encoded] = (req.get("authorization") ?? "").split(" ");
+      const given = Buffer.from(
+        scheme === "Basic" && encoded
+          ? Buffer.from(encoded, "base64").toString().split(":").slice(1).join(":")
+          : "",
+      );
+      if (given.length === expected.length && timingSafeEqual(given, expected))
+        return next();
+      res.set("WWW-Authenticate", 'Basic realm="Scramble"').sendStatus(401);
+    });
+  }
   app.use((req, res, next) => {
     if (
       !["localhost", "127.0.0.1", "[::1]"].includes(req.hostname) &&
@@ -287,10 +308,15 @@ if (
 ) {
   const { runFactory } = await import("./engine.js");
   const port = Number(process.env.PORT || 3000);
+  // Local by default. A container sets HOST=0.0.0.0, and then a password is
+  // required, because anyone who can open the dashboard can start runs.
+  const host = process.env.HOST || "127.0.0.1";
+  if (!["127.0.0.1", "localhost"].includes(host) && !process.env.SCRAMBLE_PASSWORD)
+    throw Error("Set SCRAMBLE_PASSWORD before serving Scramble beyond localhost.");
   createDashboard(
     path.resolve(process.env.RUNS_DIR || "runs"),
     runFactory,
-  ).listen(port, "127.0.0.1", () =>
-    console.log("Dashboard at http://127.0.0.1:" + port),
+  ).listen(port, host, () =>
+    console.log("Dashboard at http://" + host + ":" + port),
   );
 }

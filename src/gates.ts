@@ -3,7 +3,7 @@ import vm from "node:vm";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { z } from "zod";
-import { openAppPage } from "./app-page.js";
+import { chromiumSandbox, openAppPage } from "./app-page.js";
 import { validFile } from "./workspace.js";
 
 const stepSchema = z.discriminatedUnion("action", [
@@ -206,7 +206,7 @@ function locate(page: import("@playwright/test").Page, raw: string) {
 // goes back to its author instead of failing as if the app were broken.
 export async function selectorErrors(tests: Scenario[], signal: AbortSignal) {
   signal.throwIfAborted();
-  const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+  const browser = await chromium.launch({ headless: true, chromiumSandbox });
   try {
     const page = await browser.newPage();
     await page.setContent("<p></p>");
@@ -269,7 +269,7 @@ export async function checkApp(
   signal.throwIfAborted();
   const browser = await chromium.launch({
     headless: true,
-    chromiumSandbox: true,
+    chromiumSandbox,
   });
   const close = () => {
     void browser.close().catch(() => {});

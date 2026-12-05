@@ -1,6 +1,6 @@
 import { chromium, devices, type Browser } from "@playwright/test";
 import { z } from "zod";
-import { openAppPage } from "./app-page.js";
+import { openAppPage, chromiumSandbox } from "./app-page.js";
 
 const selector = z
   .string()
@@ -50,7 +50,7 @@ export class UxBrowser {
     if (!this.browser) {
       this.browser = await chromium.launch({
         headless: true,
-        chromiumSandbox: true,
+        chromiumSandbox,
       });
       this.signal.addEventListener("abort", this.abort, { once: true });
     }
