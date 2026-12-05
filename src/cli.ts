@@ -1,0 +1,42 @@
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { parseArgs } from "node:util";
+import { runFactory } from "./engine.js";
+const { values } = parseArgs({
+  options: {
+    idea: { type: "string" },
+    deploy: { type: "boolean" },
+    github: { type: "boolean" },
+    "max-cost": { type: "string" },
+    "max-minutes": { type: "string" },
+  },
+});
+if (!values.idea) {
+  console.error(
+    'Usage: npm run factory -- --idea "simple notes app" [--deploy] [--github]',
+  );
+  process.exitCode = 2;
+} else {
+  const run =
+    new Date().toISOString().replace(/[:.]/g, "-") +
+    "-" +
+    randomUUID().slice(0, 8);
+  try {
+    const result = await runFactory({
+      idea: values.idea,
+      run,
+      dir: path.resolve(process.env.RUNS_DIR ?? "runs", run),
+      deploy: values.deploy,
+      github: values.github,
+      maxCost: values["max-cost"] ? Number(values["max-cost"]) : undefined,
+      maxMinutes: values["max-minutes"]
+        ? Number(values["max-minutes"])
+        : undefined,
+      onEvent: (event) => console.log(JSON.stringify(event)),
+    });
+    console.log("Shipped", result.url);
+  } catch (e) {
+    console.error(String(e));
+    process.exitCode = 1;
+  }
+}
