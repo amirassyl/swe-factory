@@ -70,7 +70,31 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       break;
     case "turn/start":
       reply({ turn: { id: turnId, status: "inProgress" } });
-      issueCall();
+      if (request.params.outputSchema) {
+        assert(request.params.outputSchema.properties.criteria);
+        send({
+          method: "item/completed",
+          params: {
+            threadId,
+            turnId,
+            item: {
+              type: "agentMessage",
+              phase: "final_answer",
+              text: JSON.stringify({
+                stories: ["As a writer, I can save notes."],
+                criteria: [
+                  { id: "AC-1", title: "A saved note survives reload." },
+                ],
+                blocked: "",
+              }),
+            },
+          },
+        });
+        send({
+          method: "turn/completed",
+          params: { threadId, turn: { id: turnId, status: "completed" } },
+        });
+      } else issueCall();
       break;
     case undefined:
       assert.equal(request.id, 1000 + nextCall);

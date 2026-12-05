@@ -41,8 +41,8 @@ test("Codex calls the assigned tools over stdio and writes only validated artifa
     files: ["public/notes.js"],
     kind: "feature",
   });
-  const result = await runAgent({
-    actor: { name: "eng-1", role: "Engineer" },
+  const assignment = {
+    actor: { name: "eng-1", role: "Engineer" as const },
     task,
     board,
     cwd: dir,
@@ -50,10 +50,31 @@ test("Codex calls the assigned tools over stdio and writes only validated artifa
     app: dir,
     idea: "notes",
     signal: AbortSignal.timeout(10000),
-  });
+  };
+  const result = await runAgent(assignment);
   assert.deepEqual(result.written, ["public/notes.js"]);
   assert.equal(
     fs.readFileSync(path.join(dir, "public/notes.js"), "utf8"),
     "export const notes = [];",
+  );
+  const spec = board.create({
+    id: "spec",
+    title: "Define notes requirements",
+    role: "PM",
+    deps: [],
+    files: ["SPEC.md", "criteria.json"],
+    kind: "spec",
+  });
+  const pmResult = await runAgent({
+    ...assignment,
+    actor: { name: "pm", role: "PM" },
+    task: spec,
+  });
+  assert.deepEqual(pmResult.written, ["SPEC.md", "criteria.json"]);
+  assert.match(fs.readFileSync(path.join(dir, "SPEC.md"), "utf8"), /AC-1/);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(dir, "criteria.json"), "utf8"))[0]
+      .title,
+    "A saved note survives reload.",
   );
 });

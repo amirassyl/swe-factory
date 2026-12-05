@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { taskTools, type Assignment } from "./tools.js";
+import { criteriaSchema } from "./gates.js";
 import { startRpc, turnFailure, type RpcMessage } from "./codex-rpc.js";
 
 type Tools = ReturnType<typeof taskTools>["tools"];
@@ -23,6 +24,15 @@ export async function codexTurn(
     try {
       let threadId: string | undefined;
       let turnId: string | undefined;
+      const specTurn = a.actor.role === "PM" && a.task.kind === "spec";
+      const specification = z.strictObject({
+        stories: z.array(z.string()),
+        criteria: z.array(
+          z.strictObject({ id: z.string(), title: z.string() }),
+        ),
+        blocked: z.string(),
+      });
+      let finalAnswer: string | undefined;
       let calls = 0;
       const seen = new Set<string>();
       const catalog = new Map(
@@ -64,6 +74,10 @@ export async function codexTurn(
           const entry = catalog.get(p.tool);
           if (!entry) throw Error("Codex requested an unassigned tool.");
           const input = entry.schema.safeParse(p.arguments);
+          a.board.emit(a.actor.name, a.actor.role, "tool", {
+            name: p.tool,
+            ...(input.success ? {} : { detail: "Invalid arguments" }),
+          });
           try {
             if (!input.success)
               throw Error(
@@ -73,7 +87,6 @@ export async function codexTurn(
                     .join(", "),
               );
             a.signal.throwIfAborted();
-            a.board.emit(a.actor.name, a.actor.role, "tool", { name: p.tool });
             const output = await entry.tool.handler(input.data, {});
             const contentItems = output.content.map((item) => {
               if (item.type === "text")
@@ -124,6 +137,14 @@ export async function codexTurn(
           ].includes(p.item?.type)
         )
           throw Error("Codex attempted a tool outside this assignment.");
+        if (
+          specTurn &&
+          message.method === "item/completed" &&
+          p.item?.type === "agentMessage" &&
+          p.item.phase !== "commentary"
+        ) {
+          if (typeof p.item.text === "string") finalAnswer = p.item.text;
+        }
         if (message.method === "thread/tokenUsage/updated") {
           const total = p.tokenUsage?.total?.totalTokens;
           if (Number.isSafeInteger(total) && total >= 0) tokens = total;
@@ -212,12 +233,61 @@ export async function codexTurn(
       const turn = await request("turn/start", {
         threadId,
         environments: [],
-        input: [{ type: "text", text: prompt, text_elements: [] }],
+        ...(specTurn ? { outputSchema: z.toJSONSchema(specification) } : {}),
+        input: [
+          {
+            type: "text",
+            text: specTurn
+              ? prompt +
+                "\nReturn the user stories and numbered acceptance criteria as the final JSON response. The factory saves both artifacts. Leave blocked empty unless the request cannot be implemented."
+              : prompt,
+            text_elements: [],
+          },
+        ],
       });
       if (!turn.turn?.id || (turnId && turn.turn.id !== turnId))
         throw Error("Invalid Codex turn");
       turnId = turn.turn.id;
       while (!complete) await handle(await rpc.read());
+      if (specTurn) {
+        // The PM's final response is a deliverable even when it makes no tool calls.
+        if (!finalAnswer)
+          throw Error("Codex PM did not return a final specification.");
+        let document;
+        try {
+          document = specification.parse(JSON.parse(finalAnswer));
+        } catch {
+          throw Error("Codex PM returned an invalid structured specification.");
+        }
+        if (document.blocked.trim())
+          throw Error("PM blocked: " + document.blocked.slice(0, 600));
+        const criteria = criteriaSchema.parse(document.criteria);
+        const stories = document.stories
+          .map((story) => story.trim())
+          .filter(Boolean);
+        if (!stories.length) throw Error("Codex PM returned no user stories.");
+        const markdown = [
+          "# Product specification",
+          "",
+          "## User stories",
+          "",
+          ...stories.map((s) => "- " + s),
+          "",
+          "## Acceptance criteria",
+          "",
+          ...criteria.map((c) => "- **" + c.id + "** " + c.title),
+          "",
+        ].join("\n");
+        const write = catalog.get("write_file");
+        if (!write) throw Error("Missing PM artifact writer");
+        for (const [name, content] of [
+          ["SPEC.md", markdown],
+          ["criteria.json", JSON.stringify(criteria, null, 2) + "\n"],
+        ]) {
+          a.signal.throwIfAborted();
+          await write.tool.handler(write.schema.parse({ name, content }), {});
+        }
+      }
     } finally {
       await rpc.close();
       if (running && (complete || tokens !== undefined))
