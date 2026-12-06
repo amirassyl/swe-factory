@@ -205,6 +205,51 @@ export async function runFactory(
     retry(task);
     return null;
   }
+  async function mergeRepair(cwd: string, branch: string, written: string[]) {
+    const overlaps = (other: Task) => other.files.some((file) => written.includes(file));
+    // Other feature branches may merge during the browser checks. Verify against
+    // the new HEAD in that case, then fast-forward without yielding to another task.
+    for (;;) {
+      signal.throwIfAborted();
+      const head = git(app, "rev-parse", "HEAD").trim();
+      git(cwd, "rebase", head);
+      // Use the committed public scenarios even if the repair also edits tests.
+      const suites = git(app, "ls-tree", "-rz", "--name-only", head, "--", "tests/")
+        .split("\0").filter((file) => file.endsWith(".json"));
+      const cases = suites.flatMap((file) =>
+        suite.parse(readJson(path.join(app, file))).map((scenario) => ({ file, scenario })),
+      );
+      if (cases.length) {
+        const before = await services.check(app, cases.map((c) => c.scenario), signal);
+        if (head !== git(app, "rev-parse", "HEAD").trim()) continue;
+        // A sibling repair may still be required for a previously failing check.
+        const passing = cases.filter((_, i) => before[i].passed);
+        if (passing.length) {
+          const after = await services.check(cwd, passing.map((c) => c.scenario), signal);
+          if (head !== git(app, "rev-parse", "HEAD").trim()) continue;
+          const regressions = after.flatMap((finding, i) => {
+            if (finding.passed) return [];
+            const step = finding.failedStep ? " at " + JSON.stringify(finding.failedStep.action) : "";
+            return [(passing[i].file + ": " + finding.title + step).slice(0, 500)];
+          });
+          if (regressions.length) {
+            const prior = [...board.tasks.values()]
+              .filter((t) => t.kind === "bug" && t.status === "done" && overlaps(t))
+              .slice(-3).reverse().map((t) => t.id + ": " + t.title.slice(0, 300));
+            throw Error([
+              "Preserve these previously passing public checks while repairing this ticket:",
+              ...regressions.slice(0, 8),
+              ...(regressions.length > 8 ? [String(regressions.length - 8) + " more failing checks."] : []),
+              ...(prior.length ? ["Earlier repairs on these files:", ...prior] : []),
+            ].join("\n"));
+          }
+        }
+      }
+      signal.throwIfAborted();
+      git(app, "merge", "--ff-only", branch);
+      return;
+    }
+  }
   async function perform(actor: Actor, task: Task, budget?: number) {
     // Each writing role gets an immutable base and a separate index. Git
     // commits and merges below are synchronous, serializing the merge queue.
@@ -367,9 +412,8 @@ export async function runFactory(
         if (!git(cwd, "diff", "--cached", "--stat").trim())
           throw Error("No file changes for " + task.id);
         git(cwd, "commit", "-m", task.title);
-        git(cwd, "rebase", "main");
-        git(app, "merge", "--ff-only", branch);
         if (task.kind === "bug") {
+          await mergeRepair(cwd, branch, outcome.written);
           for (const gate of ["qa", "ux", "review"]) {
             const check = board.require(gate);
             if (check.status === "done") {
@@ -377,6 +421,9 @@ export async function runFactory(
               board.status(check, "todo");
             }
           }
+        } else {
+          git(cwd, "rebase", "main");
+          git(app, "merge", "--ff-only", branch);
         }
       }
       task.artifacts = outcome.written;

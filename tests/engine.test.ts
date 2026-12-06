@@ -67,7 +67,8 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
     shipAttempts = 0,
     specAttempts = 0,
     holdoutAttempts = 0,
-    cssAttempts = 0;
+    cssAttempts = 0,
+    repairAttempts = 0;
   const suites = [
     {
       criterion: "AC-1",
@@ -86,7 +87,7 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
     ]),
     "public/index.html": "<main>Notes</main>",
     "public/consumer.js": "export {};",
-    "tests/consumer.json": JSON.stringify(suites),
+    "tests/consumer.json": JSON.stringify([{ ...suites[0], title: "Consumer reads the shared heading" }]),
     "public/style.css": "main{color:black}",
     "tests/ui.json": JSON.stringify(suites),
     "tests/style.json": JSON.stringify(suites),
@@ -152,7 +153,14 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       await assign(["public/index.html"]);
     }
     if (a.task.kind === "bug") {
+      repairAttempts++;
       assert.deepEqual(a.task.files, ["public/index.html"]);
+      if (repairAttempts === 3) {
+        assert.match(a.rework ?? "", /tests\/consumer.json/);
+        assert.match(a.rework ?? "", /Consumer reads the shared heading/);
+        assert.match(a.rework ?? "", /Repair the notes display/);
+        assert.doesNotMatch(a.rework ?? "", /Notes heading/); // Private holdout.
+      }
       await assert.rejects(() => call("write_file", { name: "tests/ui.json", content: "[]" }));
       await assert.rejects(() => call("write_file", { name: "public/style.css", content: "" }));
     }
@@ -175,7 +183,8 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
         name,
         content:
           a.task.kind === "bug"
-            ? files[name] + "\n<!-- fix " + a.task.id + " -->"
+            ? (repairAttempts === 2 ? "<main>Lost the heading</main>" : files[name]) +
+              "\n<!-- fix " + a.task.id + " -->"
             : files[name] ?? a.task.title,
       });
     }
@@ -210,12 +219,14 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
       },
       {
         agent,
-        check: async (_app, tests, _signal, screenshot) => {
+        check: async (app, tests, _signal, screenshot) => {
+          const lostHeading = fs.readFileSync(path.join(app, "public/index.html"), "utf8").includes("Lost the heading");
+          if (app === path.join(dir, "app")) assert.equal(lostHeading, false, "regressing patch reached main");
           if (screenshot) checks++;
           return tests.map((t) => ({
             id: t.criterion,
             title: t.title,
-            passed: !(
+            passed: !(lostHeading && t.title === "Consumer reads the shared heading") && !(
               screenshot &&
               (checks === 1 || (shipAttempts === 1 && checks === 3))
             ),
@@ -227,6 +238,7 @@ test("scheduler revises the spec before architecture, merges work, and rechecks 
     assert.equal(result.url, "/preview/test-run/");
     assert.equal(holdoutAttempts, 2);
     assert.equal(cssAttempts, 2);
+    assert.equal(repairAttempts, 3);
     const transfers = events.filter((e) => e.type === "handoff");
     const toArchitect = transfers.filter((e) => e.data.from === "pm" && e.data.to === "architect");
     assert.equal(toArchitect.length, 1);
