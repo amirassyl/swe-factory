@@ -1488,13 +1488,117 @@ dialog .close:focus-visible {
   min-height: 22px;
   background-size: 9px 9px;
 }
-/* Ask Scramble: more space between the title bar and the prompt. */
-#ask-dialog .section-heading {
-  margin-bottom: var(--s-6);
+/* The chat uses the same window frame, title bar and dock origin as Activity. */
+#ask-dialog {
+  width: min(440px, calc(100% - 24px));
+  height: 490px;
+  padding: 0;
+  overflow: hidden;
 }
-/* Ask: the label starts where the typed text does (2px border + 10px padding). */
-#ask-dialog label {
-  padding-left: 12px;
+#ask-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#ask-dialog .section-heading {
+  position: static;
+  margin: 0;
+}
+.ask-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: var(--s-5);
+}
+#ask-welcome {
+  min-height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+}
+#ask-welcome[hidden], #ask-starters[hidden] { display: none; }
+.ask-terminal { width: 58px; height: 46px; margin-bottom: var(--s-3); }
+#ask-greeting { font: var(--h2); margin: 0; }
+#ask-intro { font: var(--body); margin: var(--s-1) 0 var(--s-4); }
+#ask-starters { width: 100%; border-top: 1px solid var(--line-strong); }
+#ask-starters button {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  padding: var(--s-2) var(--s-1);
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  background: transparent;
+  font: var(--body);
+}
+#ask-starters button::after { content: "↗"; }
+#ask-starters button:hover { background: var(--ink-3); }
+#ask-history {
+  display: grid;
+  gap: var(--s-5);
+  overflow: visible;
+  max-height: none;
+  margin: 0;
+}
+#ask-history .entry { border: 0; padding: 0; min-width: 0; }
+#ask-history .entry > div { justify-content: flex-start; gap: var(--s-2); font: var(--small); }
+#ask-history time { font: var(--fine); }
+#ask-history p { margin-top: var(--s-1); white-space: pre-wrap; }
+#ask-history .ask-user { justify-self: end; max-width: 88%; }
+#ask-history .ask-user > div { justify-content: flex-end; }
+#ask-history .ask-user p {
+  padding: var(--s-2) var(--s-3);
+  background: var(--ink-3);
+  border-right: 2px solid var(--paper);
+}
+#ask-form { border-top: 1px solid var(--line-strong); padding: var(--s-3); }
+.ask-composer {
+  display: flex;
+  align-items: flex-end;
+  padding: var(--s-1);
+  background: var(--ink-1);
+  border: 1px solid var(--line-strong);
+}
+.ask-composer:focus-within { border-color: var(--paper); }
+#ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: min(110px, 25dvh);
+  padding: 10px var(--s-2);
+  margin: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  resize: none;
+  font: var(--body);
+}
+#ask-send {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 40px;
+  height: 40px;
+  background: var(--paper);
+  color: var(--ink-0);
+  border: 1px solid var(--ink-0);
+}
+#ask-send:disabled { background: var(--ink-3); color: var(--paper); opacity: .65; }
+@media (max-width: 520px) {
+  #ask-dialog {
+    /* Use a bottom sheet instead of the desktop dock coordinates. */
+    inset: auto 0 0 !important;
+    width: 100%;
+    max-width: none;
+    height: min(580px, 90dvh);
+    max-height: 90dvh;
+  }
+  .ask-scroll { padding: var(--s-4); }
+  #ask-input { font-size: 16px; }
+  #ask-form { padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
 }
 
 #build-step[hidden] {

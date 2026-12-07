@@ -187,20 +187,39 @@
     </dialog>
     <dialog id="ask-dialog" aria-labelledby="ask-title">
       <div class="section-heading">
-        <h2 id="ask-title">Ask Scramble</h2>
+        <h2 id="ask-title" tabindex="-1">Ask Scramble</h2>
         <button class="close" aria-label="Close" type="button">×</button>
       </div>
-      <div id="ask-history" role="log" aria-label="Conversation"></div>
+      <div class="ask-scroll" tabindex="0" aria-label="Chat messages" role="region">
+        <section id="ask-welcome" aria-labelledby="ask-greeting">
+          <svg class="ask-terminal" aria-hidden="true" viewBox="0 0 48 38" shape-rendering="crispEdges">
+            <path fill="#323338" d="M2 33h44v3H2z"/>
+            <path fill="#8c8c8e" d="M5 3h33v22h-3v4H7v-3H3V6h2z"/>
+            <path fill="var(--paper)" d="M5 2h29v2h3v20h-3v2H5v-2H2V5h3z"/>
+            <path fill="var(--ink-2)" d="M6 6h27v14H6z"/>
+            <path fill="var(--paper)" d="M11 10h3v4h-3zm13 0h3v4h-3zm-8 5h7v2h-7z"/>
+            <path fill="var(--worker-amber)" d="M27 22h6v2h-6z"/>
+            <path fill="#969598" d="M13 26h11v4H13z"/>
+            <path fill="#b9b8b4" d="M7 29h26l4 4H3z"/>
+            <path fill="#777678" d="M3 33h34v2H3z"/>
+          </svg>
+          <h3 id="ask-greeting">What’s happening on the floor?</h3>
+          <p id="ask-intro">Ask about your build, the crew, or how Scramble works.</p>
+          <div id="ask-starters" aria-label="Suggested questions" role="group">
+            <button type="button">Who’s working right now?</button>
+            <button type="button">What was the last handoff?</button>
+            <button type="button">Did the checks pass?</button>
+          </div>
+        </section>
+        <div id="ask-history" role="log" aria-label="Conversation"></div>
+      </div>
       <form id="ask-form" novalidate>
-        <label for="ask-input">Ask anything about Scramble or this build</label>
-        <div class="composer">
-          <input
-            id="ask-input"
-            required
-            maxlength="1000"
-            placeholder="How is my app coming along?"
-            autocomplete="off"
-          /><button class="primary">Ask</button>
+        <label class="visually-hidden" for="ask-input">Ask anything about Scramble or this build</label>
+        <div class="ask-composer">
+          <textarea id="ask-input" required maxlength="1000" rows="1" placeholder="Ask a question…" enterkeyhint="send"></textarea>
+          <button id="ask-send" type="submit" aria-label="Send question" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+          </button>
         </div>
       </form>
     </dialog>

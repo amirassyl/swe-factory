@@ -55,6 +55,8 @@ function el(tag, text, cls) {
   if (cls) item.className = cls;
   return item;
 }
+let askTurns = [];
+let askPending = false;
 function reset() {
   state = {
     run: "",
@@ -74,7 +76,12 @@ function reset() {
   };
   seen.clear();
   office.reset();
+  askTurns = [];
+  askPending = false;
   $("ask-history").replaceChildren();
+  $("ask-welcome").hidden = false;
+  $("ask-input").value = "";
+  updateAskComposer();
   $("office-update").textContent = "";
 }
 function apply(event, eventId) {
@@ -950,39 +957,76 @@ $("channel-open").onclick = () => {
 $("ask-open").onclick = () => {
   anchorAbove($("ask-dialog"), $("ask-open"), "left");
   openDialog("ask-dialog", $("ask-open"));
-  $("ask-input").focus();
+  $(matchMedia("(pointer: coarse)").matches ? "ask-title" : "ask-input").focus({ preventScroll: true });
 };
 // Questions go to Codex with this run's full record; the quick local answer
 // covers the case where Codex is unavailable.
-const askTurns = [];
-$("ask-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const question = $("ask-input").value.trim();
-  if (!question) return;
+function updateAskComposer() {
+  const input = $("ask-input");
+  input.style.height = "auto";
+  if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
+  $("ask-send").disabled = askPending || !input.value.trim();
+  $("ask-starters").hidden = Boolean(input.value.trim());
+}
+$("ask-input").oninput = updateAskComposer;
+$("ask-input").onkeydown = (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault();
+    $("ask-form").requestSubmit();
+  }
+};
+$("ask-starters").onclick = (event) => {
+  const button = event.target.closest("button");
+  if (button) sendQuestion(button.textContent, source !== "live");
+};
+$("ask-form").onsubmit = (event) => {
+  event.preventDefault();
+  sendQuestion($("ask-input").value.trim());
+};
+async function sendQuestion(question, useReplaySnapshot = false) {
+  if (!question || askPending) return;
+  askPending = true;
+  const turns = askTurns;
   const history = $("ask-history");
+  const user = entry({ ts: Date.now() }, "You", question);
+  user.classList.add("ask-user");
   const reply = entry({ ts: Date.now() }, "Scramble", "Thinking…");
   reply.classList.add("pending");
-  history.append(entry({ ts: Date.now() }, "You", question), reply);
-  history.scrollTop = history.scrollHeight;
+  $("ask-welcome").hidden = true;
+  history.append(user, reply);
   $("ask-input").value = "";
-  let text;
+  updateAskComposer();
+  if (!matchMedia("(pointer: coarse)").matches)
+    $("ask-input").focus({ preventScroll: true });
+  reply.scrollIntoView({ block: "nearest" });
+  const text = useReplaySnapshot
+    ? answer(question)
+    : await requestAskAnswer(question, turns);
+  if (turns !== askTurns) return;
+  askPending = false;
+  updateAskComposer();
+  turns.push({ role: "user", text: question }, { role: "assistant", text });
+  reply.classList.remove("pending");
+  reply.querySelector("p").textContent = text;
+}
+async function requestAskAnswer(question, turns) {
+  const history = turns.slice(-10).map(({ role, text }) => ({
+    role,
+    text: text.slice(0, 2000),
+  }));
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, run: state.run, history: askTurns }),
+      body: JSON.stringify({ question, run: state.run, history }),
     });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || !body.answer) throw Error(body.error || "Ask failed");
-    text = body.answer;
+    const body = await res.json();
+    if (!res.ok || !body.answer) throw Error("Ask failed");
+    return body.answer;
   } catch {
-    text = answer(question);
+    return answer(question);
   }
-  askTurns.push({ role: "user", text: question }, { role: "assistant", text });
-  reply.classList.remove("pending");
-  reply.querySelector("p").textContent = text;
-  history.scrollTop = history.scrollHeight;
-};
+}
 document
   .querySelectorAll("dialog .close")
   .forEach((btn) => (btn.onclick = () => closeDialog(btn.closest("dialog"))));
