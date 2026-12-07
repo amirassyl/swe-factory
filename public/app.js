@@ -344,41 +344,7 @@ function openWorker(name) {
   workerPanel();
   if (!$("worker-dialog").open) {
     openDialog("worker-dialog", office.tag?.(name) ?? $("office-canvas"));
-    growFrom($("worker-dialog"), office.figure?.(name));
   }
-}
-// Pixel-stepped grow: the panel unfolds out of the agent in chunky frames.
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
-function growFrom(dialog, from, reverse = false) {
-  if (!from || calm.matches || !dialog.animate) return null;
-  const to = dialog.getBoundingClientRect();
-  const sx = Math.max(0.04, from.width / to.width),
-    sy = Math.max(0.04, from.height / to.height);
-  const dx = from.left + from.width / 2 - (to.left + to.width / 2),
-    dy = from.top + from.height / 2 - (to.top + to.height / 2);
-  const start = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
-  const frames = [
-    { transform: start, opacity: 0.4 },
-    { transform: "none", opacity: 1 },
-  ];
-  const timing = {
-    duration: reverse ? 200 : 320,
-    easing: "steps(9, end)",
-    fill: "both",
-  };
-  // Content appears once the box has opened, so text never squashes.
-  const inner = [...dialog.children];
-  inner.forEach((child) =>
-    child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], {
-      ...timing,
-      easing: "steps(3, end)",
-      direction: reverse ? "reverse" : "normal",
-    }),
-  );
-  return dialog.animate(frames, {
-    ...timing,
-    direction: reverse ? "reverse" : "normal",
-  });
 }
 function handoffText(e) {
   const { from, to, title, taskId } = e.data;
@@ -1029,23 +995,7 @@ async function requestAskAnswer(question, turns) {
 }
 document
   .querySelectorAll("dialog .close")
-  .forEach((btn) => (btn.onclick = () => closeDialog(btn.closest("dialog"))));
-// The worker panel folds back into its agent; other dialogs close at once.
-function closeDialog(dialog) {
-  const anim =
-    dialog.id === "worker-dialog"
-      ? growFrom(dialog, office.figure?.(shownWorker), true)
-      : null;
-  if (!anim) return dialog.close();
-  anim.onfinish = () => {
-    dialog.close();
-    dialog.getAnimations({ subtree: true }).forEach((a) => a.cancel());
-  };
-}
-$("worker-dialog").addEventListener("cancel", (e) => {
-  e.preventDefault();
-  closeDialog($("worker-dialog"));
-});
+  .forEach((btn) => (btn.onclick = () => btn.closest("dialog").close()));
 $("run-form").onsubmit = (e) => {
   e.preventDefault();
   const idea = $("run-idea").value.trim();
